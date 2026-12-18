@@ -14,33 +14,41 @@ if not "%mingw_target%"=="x86_64-w64-mingw32" (
     exit /b 1
 )
 
+set "work=%CD%\build\windows-x86_64"
+set "prefix=%work%\install"
+set "deps=%CD%\deps"
+if not exist "%work%" mkdir "%work%" || exit /b 1
+
 if not defined ncnn_DIR (
     call :build_ncnn || exit /b 1
-    set "ncnn_DIR=%CD%\deps\ncnn-20261020-gcc\install\lib\cmake\ncnn"
+    set "ncnn_DIR=%prefix%\lib\cmake\ncnn"
 )
 if not defined OpenCV_DIR (
     call :build_opencv || exit /b 1
-    set "OpenCV_DIR=%CD%\deps\opencv-5.1.0-gcc"
+    set "OpenCV_DIR=%work%\opencv"
 )
 
-cmake -S . -B build/gcc -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+cmake -S . -B "%work%\ocr" -G Ninja -DCMAKE_BUILD_TYPE=Release ^
       -DCMAKE_CXX_COMPILER=g++ -DCMAKE_EXPORT_COMPILE_COMMANDS=ON ^
+      "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=%work%" ^
       "-DOpenCV_DIR=%OpenCV_DIR%" "-Dncnn_DIR=%ncnn_DIR%" %* || exit /b 1
-cmake --build build/gcc --parallel --target ocr
+cmake --build "%work%\ocr" --parallel --target ocr
 exit /b %errorlevel%
 
 :build_ncnn
-set "ncnn_source=deps\ncnn-20261020-full-source"
-set "ncnn_build=deps\ncnn-20261020-gcc"
+set "ncnn_archive=ncnn-20261020-full-source"
+set "ncnn_source=%work%\%ncnn_archive%"
+set "ncnn_build=%work%\ncnn"
 if not exist "%ncnn_source%\CMakeLists.txt" (
     if not exist "%ncnn_source%" mkdir "%ncnn_source%" || exit /b 1
-    tar -xf "%ncnn_source%.zip" -C "%ncnn_source%" || exit /b 1
+    tar -xf "%deps%\%ncnn_archive%.zip" -C "%ncnn_source%" || exit /b 1
 )
 cmake -S "%ncnn_source%" -B "%ncnn_build%" -G Ninja ^
       -DCMAKE_BUILD_TYPE=Release ^
       -DCMAKE_C_COMPILER=gcc ^
       -DCMAKE_CXX_COMPILER=g++ ^
       -DCMAKE_CXX_FLAGS="-Wno-missing-field-initializers" ^
+      "-DCMAKE_INSTALL_PREFIX=%prefix%" -DCMAKE_INSTALL_LIBDIR=lib ^
       -DNCNN_SHARED_LIB=OFF ^
       -DNCNN_BUILD_TESTS=OFF ^
       -DNCNN_BUILD_BENCHMARK=OFF ^
@@ -60,10 +68,11 @@ cmake --build "%ncnn_build%" --parallel --target install
 exit /b %errorlevel%
 
 :build_opencv
-set "opencv_source=deps\opencv-5.1.0"
-set "opencv_build=deps\opencv-5.1.0-gcc"
+set "opencv_archive=opencv-5.1.0"
+set "opencv_source=%work%\%opencv_archive%"
+set "opencv_build=%work%\opencv"
 if not exist "%opencv_source%\CMakeLists.txt" (
-    tar -xf "%opencv_source%.zip" -C deps || exit /b 1
+    tar -xf "%deps%\%opencv_archive%.zip" -C "%work%" || exit /b 1
 )
 cmake -S "%opencv_source%" -B "%opencv_build%" -G Ninja ^
       -DCMAKE_BUILD_TYPE=Release ^
