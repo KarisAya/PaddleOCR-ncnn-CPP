@@ -1,14 +1,28 @@
 cmake_minimum_required(VERSION 3.20)
 project(ocr_bridge LANGUAGES CXX)
-set(CMAKE_CXX_STANDARD 17)
-set(S "./src" CACHE PATH "OCR source directory")
-set(OpenCV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/opencv-mobile-4.11.0-windows-vs2022/x64/x64/vc17/staticlib")
-set(ncnn_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/ncnn-20261020-windows-vs2022/x64/lib/cmake/ncnn")
-find_package(OpenCV REQUIRED COMPONENTS core imgproc)
-find_package(OpenMP REQUIRED)
-find_package(ncnn REQUIRED)
-file(GLOB clipper "${S}/3rdparty/clipper2/*.cpp")
-add_library(ocr SHARED bridge.cpp ${S}/db_net.cpp ${S}/crnn_net.cpp ${S}/utils.cpp ${clipper})
-target_compile_options(ocr PRIVATE /utf-8 /MP)
-target_include_directories(ocr PRIVATE ${S} ${S}/3rdparty)
+
+set(S "${CMAKE_CURRENT_SOURCE_DIR}/src" CACHE PATH "OCR source directory")
+get_filename_component(ocr_source_dir "${S}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+
+find_package(OpenMP REQUIRED COMPONENTS CXX)
+find_package(OpenCV CONFIG REQUIRED COMPONENTS core imgproc)
+find_package(ncnn CONFIG REQUIRED)
+
+add_library(ocr SHARED
+    bridge.cpp
+    "${ocr_source_dir}/db_net.cpp"
+    "${ocr_source_dir}/crnn_net.cpp"
+    "${ocr_source_dir}/utils.cpp"
+    "${ocr_source_dir}/3rdparty/clipper2/clipper.engine.cpp"
+    "${ocr_source_dir}/3rdparty/clipper2/clipper.offset.cpp"
+    "${ocr_source_dir}/3rdparty/clipper2/clipper.rectclip.cpp"
+)
+target_compile_features(ocr PRIVATE cxx_std_17)
+if(WIN32)
+    set_target_properties(ocr PROPERTIES PREFIX "")
+endif()
+if(MSVC)
+    target_compile_options(ocr PRIVATE /utf-8)
+endif()
+target_include_directories(ocr PRIVATE "${ocr_source_dir}" "${ocr_source_dir}/3rdparty")
 target_link_libraries(ocr PRIVATE ${OpenCV_LIBS} ncnn OpenMP::OpenMP_CXX)
