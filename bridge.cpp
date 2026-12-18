@@ -16,7 +16,7 @@ API Engine* create_engine(const char* path, int detect, int side, float threshol
     std::string dir(path);
     if(detect) {
         OCR::DetConfig c;
-        c.model_path = dir + "/PP_OCRv6_medium_det";
+        c.model_path = dir + "/model";
         c.infer_threads = 8;
         c.padding = 0;
         c.max_side_len = side;
@@ -26,8 +26,8 @@ API Engine* create_engine(const char* path, int detect, int side, float threshol
         if(!e->det.Initialize(c)) return nullptr;
     } else {
         OCR::RecConfig c;
-        c.model_path = dir + "/PP_OCRv6_medium_rec";
-        c.keys_path = dir + "/ppocr_keys_v6.txt";
+        c.model_path = dir + "/model";
+        c.keys_path = dir + "/ppocr_keys.txt";
         c.reco_threads = 8;
         if(!e->rec.Initialize(c)) return nullptr;
     }

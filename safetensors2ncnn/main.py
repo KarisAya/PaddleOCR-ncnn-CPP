@@ -75,6 +75,19 @@ def verify(folder, references, images):
                 print(f"{tuple(image.shape)} -> {actual.shape}, max error {np.max(abs(actual-expected)):.3g}")
 
 
+def export_keys(source, destination, num_classes):
+    config = json.loads((source / "preprocessor_config.json").read_text(encoding="utf-8"))
+    keys = config["character_list"]
+    if not isinstance(keys, list) or len(keys) != num_classes:
+        raise ValueError(f"Expected character_list with {num_classes} entries")
+    if keys[0] != "blank":
+        raise ValueError("Expected CTC blank at index 0")
+    if any(not isinstance(key, str) or "\n" in key or "\r" in key for key in keys):
+        raise ValueError("Each character_list entry must be a single-line string")
+    # crnn_net.cpp indexes lines directly, including the blank and space entries.
+    destination.write_text("\n".join(keys) + "\n", encoding="utf-8", newline="\n")
+
+
 @torch.no_grad()
 def convert(source):
     kind = json.loads((source / "config.json").read_text(encoding="utf-8"))["model_type"]
@@ -100,6 +113,11 @@ def convert(source):
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as temp:
         folder = Path(temp)
+        files = ["model.param", "model.bin"]
+        if kind == "pp_ocrv6_small_rec":
+            keys_name = "ppocr_keys.txt"
+            export_keys(source, folder / keys_name, references[0].shape[-1])
+            files.append(keys_name)
         torch.jit.trace(model, images[0]).save((folder / "model.pt").as_posix())
         command = [
             pnnx.EXEC_PATH,
@@ -122,7 +140,7 @@ def convert(source):
             print(run.stdout.decode(errors="replace"), file=sys.stderr)
             raise
         target.mkdir(exist_ok=True)
-        for name in ("model.param", "model.bin"):
+        for name in files:
             # Create the file in the destination so it inherits the directory ACL on Windows.
             staged = target / f".{folder.name}.{name}"
             try:
