@@ -6,7 +6,7 @@ set "work=deps\ncnn-20261020-gcc"
 
 if not exist "%src%" mkdir "%src%" || exit /b 1
 tar -xf "deps\ncnn-20261020-full-source.zip" -C "%src%" || exit /b 1
-cmake -S "%src%" -B "%work%\out" -G Ninja ^
+cmake -S "%src%" -B "%work%" -G Ninja ^
       -DCMAKE_BUILD_TYPE=Release ^
       -DCMAKE_C_COMPILER=gcc ^
       -DCMAKE_CXX_COMPILER=g++ ^
@@ -25,5 +25,5 @@ cmake -S "%src%" -B "%work%\out" -G Ninja ^
       -DNCNN_PIXEL_AFFINE=OFF ^
       -DNCNN_PIXEL_DRAWING=OFF
 if errorlevel 1 exit /b %errorlevel%
-cmake --build "%work%\out" --parallel 10
+cmake --build "%work%" --parallel 10
 exit /b %errorlevel%
