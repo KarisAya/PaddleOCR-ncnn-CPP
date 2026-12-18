@@ -3,9 +3,12 @@ import json
 import weakref
 import numpy as np
 from pathlib import Path
+from time import perf_counter
 
 root = Path(__file__).parent.parent
+_load_started = perf_counter()
 lib = c.CDLL(str(root / "build" / "gcc" / "ocr.dll"))
+DLL_LOAD_SECONDS = perf_counter() - _load_started
 lib.create_engine.argtypes = [c.c_char_p, c.c_int, c.c_int, c.c_float]
 lib.create_engine.restype = c.c_void_p
 lib.destroy_engine.argtypes = [c.c_void_p]
