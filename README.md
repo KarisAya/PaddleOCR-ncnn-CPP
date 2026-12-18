@@ -5,12 +5,16 @@
 Det 模型为 [PP-OCRv6-Det Medium](https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_safetensors)
 Rec 模型为 [PP-OCRv6-Rec Medium](https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_safetensors)
 
-当然理论上可以使用其他模型，可以在 [原仓库](https://github.com/Avafly/PaddleOCR-ncnn-CPP) 的 Release 中下载
+当然理论上可以使用其他模型，可以在 [原仓库](https://github.com/Avafly/PaddleOCR-ncnn-CPP) 的 Release 中下载，但需要按文件名约定改一下名。
 
 ## 文件名约定
 
 Det 模型需包含 `model.bin`, `model.param`
 Rec 模型需包含 `model.bin`, `model.param`, `ppocr_keys.txt`
+
+# 使用方法
+
+本仓库的构建产物为一个 DLL
 
 # Benchmark
 
