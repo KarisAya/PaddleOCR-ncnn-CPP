@@ -3,3 +3,5 @@
 /.cache/
 /build/
 __pycache__/
+.github/
+.venv/
