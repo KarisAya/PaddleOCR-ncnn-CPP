@@ -1,0 +1,124 @@
+name: Build release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x86_64
+            runner: windows-2022
+            library: ocr.dll
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            library: libocr.so
+          - platform: linux-arm64
+            runner: ubuntu-24.04
+            library: libocr.so
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      LIBRARY: ${{ matrix.library }}
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Download build dependencies
+        shell: bash
+        run: |
+          mkdir -p deps
+          curl --fail --location --retry 3 --output deps/ncnn-20261020-full-source.zip \
+            https://github.com/Tencent/ncnn/releases/download/20261020/ncnn-20261020-full-source.zip
+          curl --fail --location --retry 3 --output deps/opencv-5.1.0.zip \
+            https://github.com/opencv/opencv/archive/refs/tags/5.1.0.zip
+
+      - name: Set up MinGW-w64
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+
+      - name: Build for Windows
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          export PATH="/ucrt64/bin:/c/Windows/System32:$PATH"
+          MSYS2_ARG_CONV_EXCL='*' cmd.exe /d /c build-windows-x86_64.cmd
+
+      - name: Set up Linux build tools
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          packages=(cmake ninja-build g++)
+          if [[ "$PLATFORM" == linux-arm64 ]]; then
+            packages+=(g++-aarch64-linux-gnu)
+          fi
+          sudo apt-get install -y "${packages[@]}"
+
+      - name: Build for Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash "build-$PLATFORM.sh"
+
+      - name: Package the library
+        shell: pwsh
+        run: |
+          $archive = "paddleocr-ncnn-$env:GITHUB_REF_NAME-$env:PLATFORM.zip"
+          Compress-Archive -LiteralPath @("build/$env:PLATFORM/$env:LIBRARY", "LICENSE") -DestinationPath $archive
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: paddleocr-ncnn-*.zip
+          if-no-files-found: error
+
+  release:
+    name: Upload draft release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Upload release assets
+        shell: bash
+        run: |
+          archives=(
+            "dist/paddleocr-ncnn-$GITHUB_REF_NAME-windows-x86_64.zip"
+            "dist/paddleocr-ncnn-$GITHUB_REF_NAME-linux-x86_64.zip"
+            "dist/paddleocr-ncnn-$GITHUB_REF_NAME-linux-arm64.zip"
+          )
+          for archive in "${archives[@]}"; do
+            test -s "$archive"
+          done
+
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${archives[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${archives[@]}" --verify-tag --generate-notes --draft
+          fi
