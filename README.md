@@ -27,3 +27,5 @@ cmake --install deps/ncnn-20261020-gcc
 ```
 
 # 构建本项目
+
+使用 CMake 构建本项目。
