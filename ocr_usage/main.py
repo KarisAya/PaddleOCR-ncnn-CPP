@@ -50,7 +50,7 @@ def main():
             crops = crop(image, boxes)
             lines = list(rec.read(crops))
             end = clock()
-            if not side:
+            if side == 768:
                 reference[name] = crops
             t = clock()
             same = list(rec.read(reference[name]))

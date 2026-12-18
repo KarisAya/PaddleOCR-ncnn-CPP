@@ -2,8 +2,10 @@ import ctypes as c
 import json
 import weakref
 import numpy as np
+from pathlib import Path
 
-lib = c.CDLL("../build/gcc/ocr.dll")
+root = Path(__file__).parent.parent
+lib = c.CDLL(str(root / "build" / "gcc" / "ocr.dll"))
 lib.create_engine.argtypes = [c.c_char_p, c.c_int, c.c_int, c.c_float]
 lib.create_engine.restype = c.c_void_p
 lib.destroy_engine.argtypes = [c.c_void_p]

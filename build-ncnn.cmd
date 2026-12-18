@@ -11,6 +11,7 @@ cmake -S "%src%" -B "%work%" -G Ninja ^
       -DCMAKE_C_COMPILER=gcc ^
       -DCMAKE_CXX_COMPILER=g++ ^
       -DCMAKE_CXX_FLAGS="-Wno-missing-field-initializers" ^
+      -DNCNN_SHARED_LIB=OFF ^
       -DNCNN_BUILD_TESTS=OFF ^
       -DNCNN_BUILD_BENCHMARK=OFF ^
       -DNCNN_BUILD_EXAMPLES=OFF ^

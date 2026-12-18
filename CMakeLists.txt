@@ -4,9 +4,36 @@ project(ocr_bridge LANGUAGES CXX)
 set(S "${CMAKE_CURRENT_SOURCE_DIR}/src" CACHE PATH "OCR source directory")
 get_filename_component(ocr_source_dir "${S}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 
+set(static_mingw_runtime OFF)
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set(static_mingw_runtime ON)
+    # FindOpenMP may otherwise select MinGW DLL import libraries.
+    foreach(runtime IN ITEMS gomp pthread)
+        execute_process(
+            COMMAND "${CMAKE_CXX_COMPILER}" "-print-file-name=lib${runtime}.a"
+            OUTPUT_VARIABLE runtime_archive
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            COMMAND_ERROR_IS_FATAL ANY
+        )
+        if(NOT IS_ABSOLUTE "${runtime_archive}" OR NOT EXISTS "${runtime_archive}")
+            message(FATAL_ERROR "The MinGW compiler must provide lib${runtime}.a")
+        endif()
+        set(OpenMP_${runtime}_LIBRARY "${runtime_archive}")
+    endforeach()
+endif()
+
 find_package(OpenMP REQUIRED COMPONENTS CXX)
 find_package(OpenCV CONFIG REQUIRED COMPONENTS core imgproc)
 find_package(ncnn CONFIG REQUIRED)
+
+if(static_mingw_runtime)
+    foreach(dependency IN ITEMS ${OpenCV_LIBS} ncnn)
+        get_target_property(library_type "${dependency}" TYPE)
+        if(NOT library_type STREQUAL "STATIC_LIBRARY")
+            message(FATAL_ERROR "${dependency} must be static for ocr.dll. Rebuild it with build-opencv.cmd or build-ncnn.cmd and install ncnn.")
+        endif()
+    endforeach()
+endif()
 
 add_library(ocr SHARED
     bridge.cpp
@@ -20,6 +47,9 @@ add_library(ocr SHARED
 target_compile_features(ocr PRIVATE cxx_std_17)
 if(WIN32)
     set_target_properties(ocr PROPERTIES PREFIX "")
+endif()
+if(static_mingw_runtime)
+    target_link_options(ocr PRIVATE -static)
 endif()
 if(MSVC)
     target_compile_options(ocr PRIVATE /utf-8)
