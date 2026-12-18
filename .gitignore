@@ -1,2 +1,5 @@
-models/
-deps/
+/models/
+/deps/
+/.cache/
+/build/
+__pycache__/
