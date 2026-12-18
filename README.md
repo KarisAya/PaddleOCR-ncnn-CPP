@@ -14,7 +14,7 @@ Rec 模型需包含 `model.bin`, `model.param`, `ppocr_keys.txt`
 
 # 使用方法
 
-本仓库的构建产物为一个 DLL
+Windows 构建生成 `ocr.dll`，Linux 构建生成 `libocr.so`。
 
 # Benchmark
 
@@ -47,38 +47,62 @@ NCNN768 与 NCNN4000 共用一次 `ocr.dll` 加载。PyTorch 记录 `import torc
 | ocr_3.jpg | 端到端       | 7796.42 ms (1.00×) | 1347.21 ms (5.79×) | 9083.68 ms (0.86×) |
 | ocr_3.jpg | 固定裁剪识别 |  417.07 ms (1.00×) |   99.19 ms (4.20×) |   87.98 ms (4.74×) |
 
-# 构建 DLL
+# 编译
 
-## 构建 NCNN
+## 准备依赖
 
-从 [NCNN Release 20261020](https://github.com/Tencent/ncnn/releases#release-20261020) 下载源码，放入本项目的 `deps` 目录。
+安装 CMake 3.20 或更新版本、Ninja 和目标所需的 GCC 工具链。从下列发布页下载源码压缩包，按指定文件名放入仓库的 `deps/` 目录。构建脚本会解压源码，构建静态版 ncnn 和 OpenCV，并将它们链接进 OCR 动态库。
 
-使用 GCC 编译
+| 依赖 | 压缩包路径 |
+| --- | --- |
+| [ncnn 20261020](https://github.com/Tencent/ncnn/releases#release-20261020) 完整源码 | `deps/ncnn-20261020-full-source.zip` |
+| [OpenCV 5.1.0](https://github.com/opencv/opencv/releases/tag/5.1.0) 源码 | `deps/opencv-5.1.0.zip` |
 
-```bash
-./build-ncnn.cmd
+## Windows x86-64
+
+将 x86-64 MinGW-w64 的 `gcc`、`g++`，以及 `cmake`、`ninja` 和 `tar` 加入 `PATH`。在仓库根目录运行以下命令。
+
+```cmd
+.\build-windows-x86_64.cmd
 ```
 
-NCNN 需要安装
+产物为 `build/gcc/ocr.dll`，编译数据库为 `build/gcc/compile_commands.json`。脚本自动安装 ncnn，并从 OpenCV 的构建目录获取 CMake 配置。
+
+## Linux x86-64
+
+在 x86-64 Linux 主机上使用 GCC 原生编译。以 Ubuntu 24.04 为例，在仓库根目录运行以下命令。
 
 ```bash
-cmake --install deps/ncnn-20261020-gcc
+sudo apt-get install cmake ninja-build g++
+bash build-linux-x86_64.sh
 ```
 
-## 构建 OpenCV
+产物为 `build/linux-x86_64/libocr.so`。
 
-从 [OpenCV Release 5.1.0](https://github.com/opencv/opencv/releases/tag/5.1.0) 下载源码，放入本项目的 `deps` 目录。
+## Linux arm64
 
-使用 GCC 编译
+在 arm64 Ubuntu 主机上使用 GCC 原生编译。
 
 ```bash
-./build-opencv.cmd
+sudo apt-get install cmake ninja-build g++
+bash build-linux-arm64.sh
 ```
 
-## 构建DLL
-
-使用 CMake 构建本项目。
+在 x86-64 Ubuntu 主机上，安装 AArch64 GCC 交叉工具链后运行同一个脚本。
 
 ```bash
-./build.cmd
+sudo apt-get install cmake ninja-build g++-aarch64-linux-gnu
+bash build-linux-arm64.sh
 ```
+
+产物为 `build/linux-arm64/libocr.so`。
+
+## Linux 构建目录和运行时依赖
+
+Linux 脚本按目标架构保存中间文件，可用 `JOBS` 设置并行任务数。在 WSL 中，可以通过 `OCR_BUILD_ROOT` 把中间文件放在 Linux 文件系统上。最终产物仍写入仓库的 `build/` 目录。
+
+```bash
+OCR_BUILD_ROOT="$HOME/ocr-build" JOBS=6 bash build-linux-arm64.sh
+```
+
+运行 Linux 产物时，目标系统需要提供与构建工具链兼容的 glibc、`libstdc++` 和 OpenMP 运行库 `libgomp`。

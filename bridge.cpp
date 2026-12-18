@@ -1,5 +1,7 @@
 #include <json/json.hpp>
+#include <memory>
 #include <numeric>
+#include "ocr_export.h"
 
 #include "crnn_net.h"
 #include "db_net.h"
@@ -10,7 +12,7 @@ struct Engine {
     OCR::CRNNNet rec;
     std::string result;
 };
-#define API extern "C" __declspec(dllexport)
+#define API extern "C" OCR_EXPORT
 API Engine* create_engine(const char* path, int detect, int side, float threshold) try {
     auto e = std::make_unique<Engine>();
     std::string dir(path);

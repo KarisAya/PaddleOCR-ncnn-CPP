@@ -23,14 +23,14 @@ if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 
 find_package(OpenMP REQUIRED COMPONENTS CXX)
-find_package(OpenCV CONFIG REQUIRED COMPONENTS core imgproc)
+find_package(OpenCV CONFIG REQUIRED COMPONENTS core imgproc geometry)
 find_package(ncnn CONFIG REQUIRED)
 
 if(static_mingw_runtime)
     foreach(dependency IN ITEMS ${OpenCV_LIBS} ncnn)
         get_target_property(library_type "${dependency}" TYPE)
         if(NOT library_type STREQUAL "STATIC_LIBRARY")
-            message(FATAL_ERROR "${dependency} must be static for ocr.dll. Rebuild it with build-opencv.cmd or build-ncnn.cmd and install ncnn.")
+            message(FATAL_ERROR "${dependency} must be static for ocr.dll. Use build-windows-x86_64.cmd to build the bundled dependency versions.")
         endif()
     endforeach()
 endif()
@@ -44,6 +44,9 @@ add_library(ocr SHARED
     "${ocr_source_dir}/3rdparty/clipper2/clipper.offset.cpp"
     "${ocr_source_dir}/3rdparty/clipper2/clipper.rectclip.cpp"
 )
+include(GenerateExportHeader)
+generate_export_header(ocr)
+target_include_directories(ocr PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_features(ocr PRIVATE cxx_std_17)
 if(WIN32)
     set_target_properties(ocr PROPERTIES PREFIX "")
