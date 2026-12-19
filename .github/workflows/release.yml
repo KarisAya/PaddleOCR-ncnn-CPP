@@ -93,6 +93,7 @@ jobs:
 
   release:
     name: Upload draft release
+    if: ${{ github.ref_type == 'tag' }}
     needs: build
     runs-on: ubuntu-24.04
     permissions:
