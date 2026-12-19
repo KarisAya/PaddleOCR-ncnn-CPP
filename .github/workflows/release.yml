@@ -22,7 +22,7 @@ jobs:
         include:
           - platform: windows-x86_64
             runner: windows-2022
-            library: ocr.dll
+            library: ppocr_ncnn.dll
           - platform: linux-x86_64
             runner: ubuntu-24.04
             library: libocr.so
@@ -31,7 +31,7 @@ jobs:
             library: libocr.so
     env:
       PLATFORM: ${{ matrix.platform }}
-      LIBRARY: ${{ matrix.library }}
+      OCR_LIBRARY: ${{ matrix.library }}
 
     steps:
       - uses: actions/checkout@v6
@@ -82,7 +82,7 @@ jobs:
         shell: pwsh
         run: |
           $archive = "paddleocr-ncnn-$env:GITHUB_REF_NAME-$env:PLATFORM.zip"
-          Compress-Archive -LiteralPath @("build/$env:PLATFORM/$env:LIBRARY", "LICENSE") -DestinationPath $archive
+          Compress-Archive -LiteralPath @("build/$env:PLATFORM/$env:OCR_LIBRARY", "LICENSE") -DestinationPath $archive
 
       - uses: actions/upload-artifact@v4
         with:

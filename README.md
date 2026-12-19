@@ -20,7 +20,7 @@ Rec 模型需包含 `model.bin`, `model.param`, `ppocr_keys.txt`
 
 | 运行环境       | 动态库                         |
 | -------------- | ------------------------------ |
-| Windows x86-64 | `build/windows-x86_64/ocr.dll` |
+| Windows x86-64 | `build/windows-x86_64/ppocr_ncnn.dll` |
 | Linux x86-64   | `build/linux-x86_64/libocr.so` |
 | Linux arm64    | `build/linux-arm64/libocr.so`  |
 
@@ -82,7 +82,7 @@ const char* predict(Engine* engine, int detect, int count, unsigned char** pixel
 
 ## Python 示例（Windows x86-64）
 
-[ncnn_backend.py](ocr_usage/ncnn_backend.py) 使用 `ctypes` 加载 `build/windows-x86_64/ocr.dll`。示例先用 Pillow 将图片转成 RGB，封装会将 RGB 转成连续的 BGR 缓冲区再传入 C++。在仓库根目录安装示例所需依赖。
+[ncnn_backend.py](ocr_usage/ncnn_backend.py) 使用 `ctypes` 加载 `build/windows-x86_64/ppocr_ncnn.dll`。示例先用 Pillow 将图片转成 RGB，封装会将 RGB 转成连续的 BGR 缓冲区再传入 C++。在仓库根目录安装示例所需依赖。
 
 ```powershell
 python -m pip install numpy pillow opencv-python-headless
@@ -124,9 +124,9 @@ for box, (text, score) in zip(boxes, lines):
 
 ## 加载与导入耗时
 
-NCNN768 与 NCNN4000 共用一次 `ocr.dll` 加载。PyTorch 记录 `import torch` 的耗时。模型初始化和预热另行执行。
+NCNN768 与 NCNN4000 共用一次 `ppocr_ncnn.dll` 加载。PyTorch 记录 `import torch` 的耗时。模型初始化和预热另行执行。
 
-| 项目                    |            PyTorch |            ocr.dll |
+| 项目                    |            PyTorch |            ppocr_ncnn.dll |
 | ----------------------- | -----------------: | -----------------: |
 | DLL 加载 / PyTorch 导入 | 3729.33 ms (1.00×) | 0.96 ms (3871.41×) |
 
@@ -168,7 +168,7 @@ NCNN768 与 NCNN4000 共用一次 `ocr.dll` 加载。PyTorch 记录 `import torc
 .\build-windows-x86_64.cmd
 ```
 
-产物为 `build/windows-x86_64/ocr.dll`，编译数据库为 `build/windows-x86_64/ocr/compile_commands.json`。脚本自动安装 ncnn，并从 OpenCV 的构建目录获取 CMake 配置。
+产物为 `build/windows-x86_64/ppocr_ncnn.dll`，编译数据库为 `build/windows-x86_64/ocr/compile_commands.json`。脚本自动安装 ncnn，并从 OpenCV 的构建目录获取 CMake 配置。
 
 ## Linux x86-64
 
