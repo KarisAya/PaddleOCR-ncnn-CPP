@@ -24,7 +24,7 @@ Rec 模型需包含 `model.bin`, `model.param`, `ppocr_keys.txt`
 | Linux x86-64   | `build/linux-x86_64/libocr.so`        |
 | Linux arm64    | `build/linux-arm64/libocr.so`         |
 
-下面两个示例都从应用目录运行，使用以下模型布局。目录名可以自定，目录内的文件名固定。只识别已裁好的文本行时，仅需识别模型和配套字典。
+下文的 C/C++ 示例从应用目录运行。目录名可以自定，模型文件名固定。检测和识别可以单独使用。处理已经裁好并转正的行图时，只需要识别模型和配套字典。
 
 ```text
 models/
@@ -41,77 +41,88 @@ C/C++ 调用方将 [src/ocr.h](src/ocr.h) 复制到应用的头文件目录即�
 
 ## 动态库接口
 
-整图识别时，先用 `predict(det, 1, ...)` 检测文本框，按框裁剪并校正方向，再用 `predict_rec(rec, ...)` 批量识别。已有程序可以继续使用 `predict(rec, 0, ...)` 读取原来的 JSON 二元数组。两个识别入口都会执行推理，每批选一个即可。
+用 `ocr_create_detector` 和 `ocr_create_recognizer` 创建句柄。两种句柄都调用 `ocr_predict`，直接读取结构体。
 
 ```c
-Engine* create_engine(const char* path, int detect, int side, float threshold);
-const char* predict(Engine* engine, int detect, int count, unsigned char** pixels, int* sizes);
-const OcrResult* predict_rec(Engine* engine, int count, unsigned char** pixels, int* sizes);
-void destroy_engine(Engine* engine);
+OcrEngine* ocr_create_detector(const char* model_dir, int32_t max_side, float threshold);
+OcrEngine* ocr_create_recognizer(const char* model_dir);
+const OcrResult* ocr_predict(OcrEngine* engine, const OcrImage* images, int32_t count);
+const char* ocr_last_error(void);
+void ocr_destroy(OcrEngine* engine);
 ```
 
-`Engine` 是不透明句柄。**同一引擎上的调用应串行执行**。所有返回的字符串、结构体及其嵌套指针都由引擎持有，只读且无需释放。请在同一引擎下一次调用 `predict`、`predict_rec` 或销毁前读完或复制所需数据。
+- `model_dir` 是以 `\0` 结尾的 **UTF-8** 模型目录。相对路径从进程工作目录解析。Windows 内部用宽字符路径打开参数、权重和字典。Python 传入 `str` 或 `Path` 即可，直接调用 C 接口时用 `path.encode("utf-8")`。
+- `max_side` 是检测缩放的目标长边上限，传正整数，例如 `768`。模型输入的宽高会对齐到 32 的倍数，最小为 32。`threshold` 是检测框得分下限，范围 `[0, 1]`，例如 `0.45f`。
+- 创建和推理失败时返回 `NULL`。在同一线程下一次创建或推理前调用 `ocr_last_error()` 读取错误说明。成功后错误说明为空字符串。正常的空批次、无文字图片和空行都有非空的结果指针。
+- 每个句柄只持有自己的模型和结果。**同一句柄的调用要串行执行**，在下一次推理或释放该句柄之前读取或复制结果，包括所有嵌套指针。另一个句柄的调用不影响这些数据。`ocr_destroy` 释放句柄，传 `NULL` 无操作。无需单独释放结果或错误说明。
 
-### `create_engine` 加载模型
-
-| 参数        | 含义                                                                                      |
-| ----------- | ----------------------------------------------------------------------------------------- |
-| `path`      | 以 `\0` 结尾的模型目录路径，如 `models/det` 或 `models/rec`。相对路径从进程工作目录解析。 |
-| `detect`    | `1` 加载检测模型，用于定位文字。`0` 加载识别模型，用于读取文本行。                        |
-| `side`      | 检测时缩放的目标长边上限，单位为像素，例如 `768`。识别时忽略，可传 `0`。                  |
-| `threshold` | 检测框最低得分，例如 `0.45f`。识别时忽略，可传 `0.0f`。                                   |
-
-成功返回可重复使用的 `Engine*`，初始化失败返回 `NULL`。整图 OCR 需要分别创建检测和识别两个引擎。
-
-### `predict` 与 `predict_rec` 的输入
-
-| 参数     | 含义                                                                             |
-| -------- | -------------------------------------------------------------------------------- |
-| `engine` | `create_engine` 成功返回且尚未销毁的句柄。                                       |
-| `detect` | 仅 `predict` 需要，与创建该引擎时一致。`1` 检测整图，`0` 识别文本行。            |
-| `count`  | 输入图片数。检测时传 `1`，只处理第一张图。识别时传本批文本行图片数。             |
-| `pixels` | 含 `count` 个指针的数组。`pixels[i]` 指向第 `i` 张图的第一个像素。               |
-| `sizes`  | 含 `2 * count` 个 `int` 的数组，依次为 `[高0, 宽0, 高1, 宽1, ...]`，单位为像素。 |
-
-每张图都要先解码为 **8 位三通道 BGR**，从上到下逐行连续存储，字节顺序为 `B0 G0 R0 B1 G1 R1 ...`。高、宽均为正数，每行恰好 `宽 × 3` 字节，行尾不能有填充。不要传入 PNG 或 JPEG 文件的压缩字节。两个数组和所有像素缓冲区都必须保持有效，直到调用返回。
-
-### `predict_rec` 批量识别并返回 CTC 位置
-
-传入 `detect=0` 创建的识别引擎。成功时返回 `const OcrResult*`，传入检测引擎或无效输入时返回 `NULL`。`count=0` 时可将两个数组传 `NULL`，返回的结果包含零行。
+### 输入图片
 
 ```c
-typedef struct OcrToken {
-    uint32_t offset;
-    uint32_t length;
-    float center;
-    float score;
-} OcrToken;
-
-typedef struct OcrLine {
-    const char* text;
-    float score;
-    uint32_t token_count;
-    const OcrToken* tokens;
-} OcrLine;
-
-typedef struct OcrResult {
-    uint32_t count;
-    const OcrLine* lines;
-} OcrResult;
+typedef struct OcrImage {
+    const uint8_t* data;
+    int32_t width;
+    int32_t height;
+    int32_t stride;
+} OcrImage;
 ```
 
-`lines[i]` 与输入的 `pixels[i]` 一一对应。`text` 是以 `\0` 结尾的 UTF-8 字符串。解码会移除首尾 ASCII 空白并保留内部空格。空行仍占一个位置，`text` 为 `""`，`score` 和 `token_count` 为 0，`tokens` 为 `NULL`。
+`images` 指向 `count` 张已解码的 8 位三通道 **BGR** 图。像素从左到右、从上到下存储，宽高为正。`data` 指向左上角像素，调用方负责保证像素缓冲区在调用期间有效。`stride` 是相邻行起点的字节间距，至少为 `width * 3`。紧密排列时可传 `0`。OpenCV 的 `CV_8UC3` 裁剪区域可直接传 `data` 和 `step[0]`，行末允许有填充。每张图的 `stride * height` 应在有符号 32 位整数范围内。
 
-| 字段               | 使用方法                                                                                              |
-| ------------------ | ----------------------------------------------------------------------------------------------------- |
-| `offset`、`length` | 从该行 `text` 起算的 UTF-8 字节偏移和字节长度。按顺序拼接各段即可还原整行。一个词条可以包含多个字符。 |
-| `center`           | 相对于送入识别接口的整张行图宽度的估计位置，左端为 0，右端为 1。包括图中原有的留白。                  |
-| `OcrToken.score`   | 该词条连续激活区间第一个时间步的得分。                                                                |
-| `OcrLine.score`    | 所有已解码非空标签的得分平均值，沿用 JSON 接口的计分方式，首尾空白移除前计算。                        |
+检测可以一次传多张整图，识别可以一次传多张大小不同的行图。`count` 为 `0` 时允许 `images` 为 `NULL`，返回的 `count` 也为 `0`，对应的数组指针为 `NULL`。
+
+### 读取结果
+
+[ocr.h](src/ocr.h) 定义了完整的 C11 / C++ 结构体。`kind` 和 `count` 均为 `uint32_t`。两个数组指针共享一个匿名联合体，按 `kind` 读取对应成员。`count` 始终等于输入图片数。
+
+| `kind`                 | 第 `i` 张输入的结果     | 含义                                                               |
+| ---------------------- | ----------------------- | ------------------------------------------------------------------ |
+| `OCR_DETECTION`（1）   | `result->detections[i]` | `OcrDetection`，包含 `box_count` 个 `OcrBox`                       |
+| `OCR_RECOGNITION`（2） | `result->lines[i]`      | `OcrLine`，包含整行 `text`、`score` 和 `token_count` 个 `OcrToken` |
+
+整图 OCR 先检测，再按框裁剪并转正，然后按裁剪顺序将行图送入识别句柄。下面的 C 函数展示如何遍历批次内每张图片的框。
+
+```c
+#include "ocr.h"
+#include <stdio.h>
+
+int detect_pages(OcrEngine* det, const OcrImage* pages, int32_t count) {
+    const OcrResult* r = ocr_predict(det, pages, count);
+    if (!r) {
+        fprintf(stderr, "%s\n", ocr_last_error());
+        return 1;
+    }
+    if (r->kind != OCR_DETECTION) return 2;
+    for (uint32_t i = 0; i < r->count; ++i) {
+        const OcrDetection* page = &r->detections[i];
+        for (uint32_t j = 0; j < page->box_count; ++j) {
+            const OcrBox* box = &page->boxes[j];
+            printf("page %u, score %.3f", (unsigned)i, box->score);
+            for (int k = 0; k < 4; ++k)
+                printf(" (%d,%d)", (int)box->points[k].x, (int)box->points[k].y);
+            puts("");
+        }
+    }
+    return 0;
+}
+```
+
+`OcrBox.points[4]` 的顺序为左上、右上、右下、左下。每个点为原图的整数像素坐标，原点在左上角，向右为 `x` 正方向，向下为 `y` 正方向。`score` 为检测框得分。无文字的图片保留在批次中，`box_count` 为 0，`boxes` 为 `NULL`。框的顺序不保证是阅读顺序。
+
+### 识别文本和 CTC 位置
+
+`OcrLine.text` 是以 `\0` 结尾的 UTF-8 字符串。解码移除首尾 ASCII 空白，保留内部空格。空行仍占一个位置，`text` 为 `""`，`token_count` 为 0，`tokens` 为 `NULL`。
+
+| 字段                        | 含义                                                                                                   |
+| --------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `OcrToken.offset`、`length` | 在整行 `text` 中的 UTF-8 字节偏移和字节长度。按顺序拼接各段可还原整行，一个词条可以有多个字符。        |
+| `OcrToken.center`           | 相对于送入识别接口的行图宽度的估计位置，左端为 0，右端为 1。包括图中原有的留白。                       |
+| `OcrToken.score`            | 该词条连续激活区间第一个时间步的得分。                                                                 |
+| `OcrLine.score`             | 去重后、移除首尾空白前的非 blank 标签平均分。全为 blank 时得分为 0，仅含空格时文本为空但得分可能非零。 |
 
 例如 `图片OCR` 中，`图`、`片`、`O` 的 `(offset, length)` 分别为 `(0, 3)`、`(3, 3)`、`(6, 1)`。Python 应先对 `bytes` 切片，再用 UTF-8 解码。
 
-#### 用中心位置计算选区
+### 用中心位置计算选区
 
 解码器逐步选取得分最高的标签，将连续相同的非空标签合为一个 token。空白标签 `blank` 会分隔重复字，例如 `哈 哈 blank 哈` 得到两个 `哈`。若激活区间为 `[start, end)`，模型共输出 `T` 个时间步，则 `center = (start + end) / (2 * T)`。位置直接来自 CTC，对不同字体和模型可能有偏差，接口不附加固定偏移或字间空隙修正。
 
@@ -128,100 +139,45 @@ def selection(tokens, first, stop):
 
 例如中心为 `[0.12, 0.36, 0.58, 0.75, 0.91]` 时，`selection(tokens, 1, 3)` 选中 `片O`，范围约为 `[0.24, 0.665]`。要在原图高亮，可将左右边界换算到校正后的行图，取上下两端形成四个点，再逆向应用裁剪时的旋转和透视变换。单个 token 的范围为整行，空行没有可选区域。
 
-### `predict` 返回 JSON
+## C++ 批量识别两张行图
 
-返回值为 `const char*`。先检查指针，捕获到异常时函数返回 `NULL`。非空指针指向以 `\0` 结尾的 UTF-8 JSON 字符串，顶层始终是数组。`[]` 是有效结果。
-
-#### 检测结果（`detect=1`）
-
-每个元素代表一个文本框。一张图可以返回多个框，没有检测到文字时返回 `[]`。
-
-```json
-[
-  {
-    "points": [
-      [12, 8],
-      [110, 8],
-      [110, 32],
-      [12, 32]
-    ],
-    "score": 0.96
-  },
-  {
-    "points": [
-      [14, 50],
-      [92, 48],
-      [93, 72],
-      [15, 74]
-    ],
-    "score": 0.91
-  }
-]
-```
-
-- `points` 是左上、右上、右下、左下四个顶点。每个点为原图中的整数像素坐标 `[x, y]`，原点在左上角，向右为 `x` 正方向，向下为 `y` 正方向。可直接在原图上画框或做透视裁剪。
-- `score` 是检测框得分，用于判断该区域是否有文字。检测结果不含文本，也不保证按阅读顺序排列。
-
-#### 识别结果（`detect=0`）
-
-返回数组长度为 `count`。第 `i` 项是与 `pixels[i]` 对应的二元数组 `[文本, 识别得分]`。例如按上面两个框的顺序裁剪并送入识别引擎，可能得到以下结果。
-
-```json
-[
-  ["订单编号", 0.98],
-  ["A1024", 0.93]
-]
-```
-
-- `rows[i][0]` 是该行的完整字符串。例如 `rows[1][0]` 为 `"A1024"`。
-- `rows[i][1]` 沿用原来的计分方式，在移除首尾空白前计算平均值。因此含首尾空白时，分数可能与 `predict_rec` 略有差异。全为 `blank` 时该行是 `["", 0]`。
-
-此 JSON 识别结果不含 token 位置。按相同下标组合 `boxes[i]["points"]`、`boxes[i]["score"]` 和 `rows[i]`，即可同时保留位置、检测得分、文本和识别得分。
-
-### `destroy_engine` 释放引擎
-
-唯一参数 `engine` 是要释放的句柄，返回类型为 `void`，无返回值。传入 `NULL` 无操作。每个成功创建的句柄用完后释放一次，释放后该句柄及其返回的全部指针均失效。
-
-## 示例一：C++ 批量识别两张文本行图片
-
-下面的 `read.cpp` 直接使用 `ocr.h` 中的 `predict_rec`。假设应用已经解码出两张文本行图，分别为高 32、宽 160 和高 48、宽 96。为了直接展示内存布局，示例从 `line0.bgr` 和 `line1.bgr` 读取无文件头的原始像素，分别占 15360 和 13824 字节。使用 OpenCV 时，也可以直接传连续 `CV_8UC3` 图像的 `data`，非连续的裁剪区域需先 `clone()`。
+将下面的代码保存为 `read.cpp`。示例从 `line0.bgr` 和 `line1.bgr` 读取无文件头的 BGR 原始像素。两张图的宽高分别为 160 × 32 和 96 × 48，文件大小分别为 15360 和 13824 字节。
 
 ```cpp
 #include "ocr.h"
-#include <string_view>
 #include <fstream>
 #include <iostream>
+#include <memory>
+#include <string_view>
 
 int main() {
-    unsigned char line0[32 * 160 * 3], line1[48 * 96 * 3];
+    uint8_t line0[32 * 160 * 3], line1[48 * 96 * 3];
     if (!std::ifstream("line0.bgr", std::ios::binary).read(
             reinterpret_cast<char*>(line0), sizeof line0) ||
         !std::ifstream("line1.bgr", std::ios::binary).read(
-            reinterpret_cast<char*>(line1), sizeof line1)) {
-        std::cerr << "Cannot read BGR input\n";
-        return 1;
+            reinterpret_cast<char*>(line1), sizeof line1)) return 1;
+
+    std::unique_ptr<OcrEngine, decltype(&ocr_destroy)> rec(
+        ocr_create_recognizer("models/rec"), ocr_destroy);
+    if (!rec) {
+        std::cerr << ocr_last_error() << '\n';
+        return 2;
     }
-
-    Engine* rec = create_engine("models/rec", 0, 0, 0.0f);
-    if (!rec) return 2;
-
-    unsigned char* pixels[] = {line0, line1};
-    int sizes[] = {32, 160, 48, 96};  // 高0, 宽0, 高1, 宽1
-    const OcrResult* result = predict_rec(rec, 2, pixels, sizes);
+    const OcrImage images[] = {{line0, 160, 32, 0}, {line1, 96, 48, 0}};
+    const auto* result = ocr_predict(rec.get(), images, 2);
     if (!result) {
-        destroy_engine(rec);
+        std::cerr << ocr_last_error() << '\n';
         return 3;
     }
     for (uint32_t i = 0; i < result->count; ++i) {
-        const OcrLine& line = result->lines[i];
+        const auto& line = result->lines[i];
         std::cout << line.text << " (" << line.score << ")\n";
         for (uint32_t j = 0; j < line.token_count; ++j) {
-            const OcrToken& token = line.tokens[j];
+            const auto& token = line.tokens[j];
             std::string_view text(line.text + token.offset, token.length);
             std::cout << text << " @ " << token.center << '\n';
         }
     }
-    destroy_engine(rec);
 }
 ```
 
@@ -235,133 +191,34 @@ g++ -std=c++17 read.cpp ppocr_ncnn.dll -o read.exe
 g++ -std=c++17 read.cpp -L. -locr -Wl,-rpath,'$ORIGIN' -o read
 ```
 
-## 示例二：Python 从整图提取文字和位置
+## Python 从整图提取文字和位置
 
-将下面的脚本保存为 `scan.py`，在应用目录运行。脚本用 `ctypes` 加载当前平台的动态库，用 OpenCV 解码图片、裁剪文本行，最后把每行文字、检测框和 token 位置写入 `result.json`。
-
-```bash
-python -m pip install numpy opencv-python-headless
-python scan.py page.png
-```
+[ocr_usage/ncnn_backend.py](ocr_usage/ncnn_backend.py) 提供了对应的 `ctypes` 结构和函数声明。按 [Python 示例](ocr_usage/README.md) 准备环境后，在 `ocr_usage` 中将以下脚本保存为 `scan.py`，执行 `uv run --frozen python scan.py page.png`。示例将结果写入 `result.json`。
 
 ```python
-import ctypes as c
 import json
-import os
 import sys
 from pathlib import Path
+from PIL import Image, ImageOps
+from main import crop
+from ncnn_backend import Detector, Recognizer
 
-import cv2
-import numpy as np
-
-
-class Token(c.Structure):
-    _fields_ = [("offset", c.c_uint32), ("length", c.c_uint32),
-                ("center", c.c_float), ("score", c.c_float)]
-
-
-class Line(c.Structure):
-    _fields_ = [("text", c.c_char_p), ("score", c.c_float),
-                ("token_count", c.c_uint32), ("tokens", c.POINTER(Token))]
-
-
-class Result(c.Structure):
-    _fields_ = [("count", c.c_uint32), ("lines", c.POINTER(Line))]
-
-
-name = "ppocr_ncnn.dll" if os.name == "nt" else "libocr.so"
-lib = c.CDLL(str(Path(name).resolve()))
-PixelPtr = c.POINTER(c.c_ubyte)
-lib.create_engine.argtypes = [c.c_char_p, c.c_int, c.c_int, c.c_float]
-lib.create_engine.restype = c.c_void_p
-lib.predict.argtypes = [c.c_void_p, c.c_int, c.c_int,
-                        c.POINTER(PixelPtr), c.POINTER(c.c_int)]
-lib.predict.restype = c.c_char_p
-lib.predict_rec.argtypes = [c.c_void_p, c.c_int, c.POINTER(PixelPtr), c.POINTER(c.c_int)]
-lib.predict_rec.restype = c.POINTER(Result)
-lib.destroy_engine.argtypes = [c.c_void_p]
-lib.destroy_engine.restype = None
-
-
-def predict(engine, detect, images):
-    if not images:
-        return []
-    # 保留数组引用，确保调用期间每个指针都有效
-    arrays = [np.ascontiguousarray(im, dtype=np.uint8) for im in images]
-    n = len(arrays)
-    pixels = (PixelPtr * n)(*(im.ctypes.data_as(PixelPtr) for im in arrays))
-    sizes = (c.c_int * (2 * n))(*(v for im in arrays for v in im.shape[:2]))
-    if detect:
-        raw = lib.predict(engine, 1, n, pixels, sizes)
-        if raw is None:
-            raise RuntimeError("检测失败")
-        return json.loads(raw)
-    result = lib.predict_rec(engine, n, pixels, sizes)
-    if not result or result.contents.count != n:
-        raise RuntimeError("识别失败")
-    rows = []
-    for i in range(n):
-        line = result.contents.lines[i]
-        raw = line.text
-        tokens = []
-        for j in range(line.token_count):
-            token = line.tokens[j]
-            value = raw[token.offset:token.offset + token.length]
-            tokens.append({"text": value.decode("utf-8"), "center": token.center, "score": token.score})
-        rows.append({"text": raw.decode("utf-8"), "rec_score": line.score, "tokens": tokens})
-    return rows
-
-
-def crop(image, points):
-    src = np.asarray(points, dtype=np.float32)
-    w = max(2, round(float(np.linalg.norm(src[1] - src[0]))))
-    h = max(2, round(float(np.linalg.norm(src[3] - src[0]))))
-    dst = np.float32([[0, 0], [w-1, 0], [w-1, h-1], [0, h-1]])
-    matrix = cv2.getPerspectiveTransform(src, dst)
-    return cv2.warpPerspective(image, matrix, (w, h))
-
-
-def scan(filename):
-    image = cv2.imdecode(np.fromfile(filename, dtype=np.uint8), cv2.IMREAD_COLOR)
-    if image is None:
-        raise ValueError(f"无法解码图片 {filename}")
-    det = lib.create_engine(b"models/det", 1, 768, 0.45)
-    if not det:
-        raise RuntimeError("检测模型加载失败")
-    try:
-        boxes = predict(det, 1, [image])
-    finally:
-        lib.destroy_engine(det)
-    if not boxes:
-        return []
-
-    lines = [crop(image, box["points"]) for box in boxes]
-    rec = lib.create_engine(b"models/rec", 0, 0, 0.0)
-    if not rec:
-        raise RuntimeError("识别模型加载失败")
-    try:
-        rows = predict(rec, 0, lines)
-    finally:
-        lib.destroy_engine(rec)
-    return [
-        {"points": box["points"], "det_score": box["score"], **row}
-        for box, row in zip(boxes, rows)
-    ]
-
-
-if __name__ == "__main__":
-    records = scan(sys.argv[1])
-    for item in records:
-        print(item["text"], item["rec_score"])
-    Path("result.json").write_text(
-        json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
+with Image.open(sys.argv[1]) as source:
+    image = ImageOps.exif_transpose(source).convert("RGB")
+with Detector("models/PP-OCRv6_medium_det") as det, Recognizer("models/PP-OCRv6_medium_rec") as rec:
+    boxes = det.detect(image)
+    lines = rec.read(crop(image, boxes))
+records = [
+    {"points": box["points"], "det_score": box["score"], "text": line["text"],
+     "rec_score": line["score"], "tokens": line["tokens"]}
+    for box, line in zip(boxes, lines, strict=True)
+]
+Path("result.json").write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
 ```
 
-`cv2.IMREAD_COLOR` 得到形状为 `(高, 宽, 3)` 的 BGR 数组。检测入口返回 JSON，识别入口返回结构体指针。示例在释放引擎前将行文本和 token 复制到 Python 对象中。对经过旋转的行图，`center` 沿旋转后行图的横轴计算。
+Python 封装接收 RGB 图片，负责转换为 BGR，并在返回前将所有结果复制到 Python 对象。`crop()` 会对高宽比达到 1.5 的行图逆时针旋转 90 度。此时 `center` 沿旋转后的横轴计算。
 
-`scan()` 返回的 `records` 可以直接用于业务逻辑。例如 `[r["text"] for r in records if r["rec_score"] >= 0.9]` 会提取识别得分至少为 0.9 的文本。没有检测框时，`records` 为 `[]`。
-
-# Benchmark
+# OCR Benchmark 报告
 
 各单元格显示耗时和速度倍率。PyTorch 为 1.00×，倍率为 PyTorch 耗时除以对应后端耗时。
 
@@ -371,7 +228,7 @@ NCNN768 与 NCNN4000 共用一次 `ppocr_ncnn.dll` 加载。PyTorch 记录 `impo
 
 | 项目                    |            PyTorch |            NCNN768 |           NCNN4000 |
 | ----------------------- | -----------------: | -----------------: | -----------------: |
-| DLL 加载 / PyTorch 导入 | 2413.66 ms (1.00×) | 1.38 ms (1749.66×) | 1.38 ms (1749.66×) |
+| DLL 加载 / PyTorch 导入 | 5779.47 ms (1.00×) | 2.10 ms (2752.91×) | 2.10 ms (2752.91×) |
 
 ## 各图片耗时
 
@@ -379,18 +236,18 @@ NCNN768 与 NCNN4000 共用一次 `ppocr_ncnn.dll` 加载。PyTorch 记录 `impo
 
 | 图片      | 项目         |            PyTorch |            NCNN768 |           NCNN4000 |
 | --------- | ------------ | -----------------: | -----------------: | -----------------: |
-| ocr_0.png | 检测         | 5628.04 ms (1.00×) | 547.95 ms (10.27×) | 6836.76 ms (0.82×) |
-| ocr_0.png | 端到端       | 8680.00 ms (1.00×) | 1467.72 ms (5.91×) | 7799.22 ms (1.11×) |
-| ocr_0.png | 固定裁剪识别 | 2549.19 ms (1.00×) |  922.03 ms (2.76×) |  986.33 ms (2.58×) |
-| ocr_1.jpg | 检测         | 3101.49 ms (1.00×) | 1008.20 ms (3.08×) | 3540.62 ms (0.88×) |
-| ocr_1.jpg | 端到端       | 3662.94 ms (1.00×) | 1258.13 ms (2.91×) | 3808.51 ms (0.96×) |
-| ocr_1.jpg | 固定裁剪识别 |  495.42 ms (1.00×) |  243.94 ms (2.03×) |  267.34 ms (1.85×) |
-| ocr_2.jpg | 检测         | 3893.04 ms (1.00×) |  844.90 ms (4.61×) | 4357.30 ms (0.89×) |
-| ocr_2.jpg | 端到端       | 6117.28 ms (1.00×) | 1503.30 ms (4.07×) | 5032.22 ms (1.22×) |
-| ocr_2.jpg | 固定裁剪识别 | 2040.68 ms (1.00×) |  659.57 ms (3.09×) |  654.43 ms (3.12×) |
-| ocr_3.jpg | 检测         | 6792.76 ms (1.00×) | 1199.73 ms (5.66×) | 8720.74 ms (0.78×) |
-| ocr_3.jpg | 端到端       | 7393.78 ms (1.00×) | 1290.22 ms (5.73×) | 8811.01 ms (0.84×) |
-| ocr_3.jpg | 固定裁剪识别 |  391.21 ms (1.00×) |   88.46 ms (4.42×) |   94.13 ms (4.16×) |
+| ocr_0.png | 检测         | 6208.77 ms (1.00×) | 568.88 ms (10.91×) | 6448.96 ms (0.96×) |
+| ocr_0.png | 端到端       | 9461.55 ms (1.00×) | 1591.93 ms (5.94×) | 7433.95 ms (1.27×) |
+| ocr_0.png | 固定裁剪识别 | 2745.70 ms (1.00×) | 1174.23 ms (2.34×) |  896.08 ms (3.06×) |
+| ocr_1.jpg | 检测         | 3314.96 ms (1.00×) |  979.47 ms (3.38×) | 3802.50 ms (0.87×) |
+| ocr_1.jpg | 端到端       | 3874.22 ms (1.00×) | 1232.31 ms (3.14×) | 4130.53 ms (0.94×) |
+| ocr_1.jpg | 固定裁剪识别 |  521.90 ms (1.00×) |  254.27 ms (2.05×) |  315.13 ms (1.66×) |
+| ocr_2.jpg | 检测         | 3997.82 ms (1.00×) |  838.54 ms (4.77×) | 4896.46 ms (0.82×) |
+| ocr_2.jpg | 端到端       | 6213.37 ms (1.00×) | 1527.49 ms (4.07×) | 5662.99 ms (1.10×) |
+| ocr_2.jpg | 固定裁剪识别 | 2071.33 ms (1.00×) |  666.22 ms (3.11×) |  847.68 ms (2.44×) |
+| ocr_3.jpg | 检测         | 7109.29 ms (1.00×) | 1206.06 ms (5.89×) | 9459.09 ms (0.75×) |
+| ocr_3.jpg | 端到端       | 7832.40 ms (1.00×) | 1297.85 ms (6.03×) | 9541.59 ms (0.82×) |
+| ocr_3.jpg | 固定裁剪识别 |  403.00 ms (1.00×) |   90.19 ms (4.47×) |   96.81 ms (4.16×) |
 
 # 编译
 
@@ -451,3 +308,12 @@ OCR_BUILD_ROOT="$HOME/ocr-build" JOBS=6 bash build-linux-arm64.sh
 ```
 
 运行 Linux 产物时，目标系统需要提供与构建工具链兼容的 glibc、`libstdc++` 和 OpenMP 运行库 `libgomp`。
+
+## 接口测试
+
+构建动态库后，在对应的原生平台执行以下命令。Linux 请将目录替换成实际的 `linux-x86_64/ocr` 或 `linux-arm64/ocr` 构建目录。测试用临时生成的小模型检查 UTF-8 路径、批次顺序、行步长、错误处理和 CTC 解码。
+
+```bash
+cmake --build build/windows-x86_64/ocr --target ctc_decode_test ocr_api_test
+ctest --test-dir build/windows-x86_64/ocr --output-on-failure
+```

@@ -43,7 +43,7 @@ private:
 
     void ShowConfig() const;
 
-    void SaveResults(const cv::Mat &image, std::vector<TextBox> &text_boxes,
+    void SaveResults(const cv::Mat &image, const std::vector<OcrBox> &text_boxes,
         std::vector<cv::Mat> &text_images, std::vector<OCRResult> &results,
         const std::string folder_name = "check") const;
 };

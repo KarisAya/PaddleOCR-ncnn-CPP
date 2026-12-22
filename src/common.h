@@ -3,18 +3,8 @@
 
 #include "ctc_decode.h"
 
-#include <vector>
-
-#include <opencv2/core/types.hpp>
-
 namespace OCR
 {
-
-struct TextBox
-{
-    std::vector<cv::Point> points;
-    float score;
-};
 
 struct Angle
 {
@@ -24,7 +14,7 @@ struct Angle
 
 struct OCRResult
 {
-    TextBox box;
+    OcrBox box;
     Angle angle;
     TextLine line;
 };

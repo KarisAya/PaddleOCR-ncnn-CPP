@@ -1,95 +1,143 @@
-#include "ocr.h"
-#include "crnn_net.h"
-#include "db_net.h"
-
-#include <json/json.hpp>
-#include <memory>
+#include <cstdio>
+#include <filesystem>
+#include <limits>
 #include <stdexcept>
-#include <string>
 #include <vector>
 
-using json = nlohmann::json;
+#include "crnn_net.h"
+#include "db_net.h"
+#include "ocr.h"
 
-struct Engine {
-    bool detection;
-    OCR::DBNet det;
-    OCR::CRNNNet rec;
-    std::string json_result;
-    std::vector<OCR::TextLine> storage;
-    std::vector<OcrLine> lines;
+struct OcrEngine {
+    virtual ~OcrEngine() = default;
+    virtual void predict(const std::vector<cv::Mat>& images) = 0;
     OcrResult result{};
 };
 
-Engine* create_engine(const char* path, int detect, int side, float threshold) try {
-    if (!path) return nullptr;
-    auto e = std::make_unique<Engine>();
-    e->detection = detect != 0;
-    std::string dir(path);
-    if (detect) {
-        OCR::DetConfig c;
-        c.model_path = dir + "/model";
-        c.infer_threads = 8;
-        c.padding = 0;
-        c.max_side_len = side;
-        c.box_thres = threshold;
-        c.bitmap_thres = 0.2f;
-        c.unclip_ratio = 1.4f;
-        if (!e->det.Initialize(c)) return nullptr;
-    } else {
-        OCR::RecConfig c;
-        c.model_path = dir + "/model";
-        c.keys_path = dir + "/ppocr_keys.txt";
-        c.reco_threads = 8;
-        if (!e->rec.Initialize(c)) return nullptr;
+namespace {
+
+class Detector final : public OcrEngine {
+   public:
+    explicit Detector(const OCR::DetConfig& config) : model_(config) {
+        result.kind = OCR_DETECTION;
     }
-    return e.release();
-} catch (...) { return nullptr; }
 
-void destroy_engine(Engine* e) {
-    delete e;
-}
-
-static std::vector<cv::Mat> images_from_bgr(int count, unsigned char** pixels, const int* sizes) {
-    if (count < 0 || (count && (!pixels || !sizes))) throw std::invalid_argument("Invalid batch");
-    std::vector<cv::Mat> images;
-    images.reserve(count);
-    for (int i = 0; i < count; ++i, sizes += 2) {
-        if (!pixels[i] || sizes[0] <= 0 || sizes[1] <= 0) throw std::invalid_argument("Invalid image");
-        images.emplace_back(sizes[0], sizes[1], CV_8UC3, pixels[i]);
-    }
-    return images;
-}
-
-const OcrResult* predict_rec(Engine* e, int count, unsigned char** pixels, int* sizes) try {
-    if (!e || e->detection) return nullptr;
-    e->storage = e->rec.Rec(images_from_bgr(count, pixels, sizes));
-    // Take pointers only after all strings and token vectors have reached their final locations.
-    e->lines.clear();
-    e->lines.reserve(e->storage.size());
-    for (const auto& line : e->storage) {
-        const auto& tokens = line.tokens;
-        e->lines.push_back({line.text.c_str(), static_cast<float>(line.legacy_score),
-                            static_cast<uint32_t>(tokens.size()),
-                            tokens.empty() ? nullptr : tokens.data()});
-    }
-    e->result = {static_cast<uint32_t>(count), count ? e->lines.data() : nullptr};
-    return &e->result;
-} catch (...) { return nullptr; }
-
-const char* predict(Engine* e, int detect, int count, unsigned char** pixels, int* sizes) try {
-    if (!e || e->detection != (detect != 0)) return nullptr;
-    const auto images = images_from_bgr(count, pixels, sizes);
-    json rows = json::array();
-    if (detect) {
-        for (const auto& b : e->det.Det(images.at(0))) {
-            json points = json::array();
-            for (auto p : b.points) points.push_back({p.x, p.y});
-            rows.push_back({{"points", points}, {"score", b.score}});
+    void predict(const std::vector<cv::Mat>& images) override {
+        boxes_.resize(images.size());
+        detections_.resize(images.size());
+        for(size_t i = 0; i < images.size(); ++i) {
+            auto& boxes = boxes_[i];
+            boxes = model_.Det(images[i]);
+            detections_[i] = {static_cast<uint32_t>(boxes.size()), boxes.empty() ? nullptr : boxes.data()};
         }
-    } else {
-        for (const auto& line : e->rec.Rec(images))
-            rows.push_back({line.text, line.legacy_score});
+        result.detections = detections_.empty() ? nullptr : detections_.data();
     }
-    e->json_result = rows.dump();
-    return e->json_result.c_str();
-} catch (...) { return nullptr; }
+
+   private:
+    OCR::DBNet model_;
+    std::vector<std::vector<OcrBox>> boxes_;
+    std::vector<OcrDetection> detections_;
+};
+
+class Recognizer final : public OcrEngine {
+   public:
+    explicit Recognizer(const OCR::RecConfig& config) : model_(config) {
+        result.kind = OCR_RECOGNITION;
+    }
+
+    void predict(const std::vector<cv::Mat>& images) override {
+        storage_ = model_.Rec(images);
+        // Take views only after all strings and token vectors have reached their final locations.
+        lines_.resize(storage_.size());
+        for(size_t i = 0; i < storage_.size(); ++i) {
+            const auto& line = storage_[i];
+            lines_[i] = {line.text.c_str(), line.score, static_cast<uint32_t>(line.tokens.size()),
+                         line.tokens.empty() ? nullptr : line.tokens.data()};
+        }
+        result.lines = lines_.empty() ? nullptr : lines_.data();
+    }
+
+   private:
+    OCR::CRNNNet model_;
+    std::vector<OCR::TextLine> storage_;
+    std::vector<OcrLine> lines_;
+};
+
+thread_local char last_error[512]{};
+
+template <typename F>
+auto guarded(F call) noexcept -> decltype(call()) {
+    last_error[0] = '\0';
+    try {
+        return call();
+    } catch(const std::exception& e) { std::snprintf(last_error, sizeof last_error, "%s", e.what()); } catch(...) {
+        std::snprintf(last_error, sizeof last_error, "Unknown OCR error");
+    }
+    return nullptr;
+}
+
+std::filesystem::path model_directory(const char* path) {
+    if(!path || !*path) throw std::invalid_argument("Missing model directory");
+    return OCR::Utf8Path(path);
+}
+
+cv::Mat image_view(const OcrImage& image) {
+    constexpr auto limit = std::numeric_limits<int32_t>::max();
+    if(!image.data || image.width <= 0 || image.height <= 0 || image.width > limit / 3)
+        throw std::invalid_argument("Invalid BGR image");
+    const int row_bytes = image.width * 3;
+    const int stride = image.stride ? image.stride : row_bytes;
+    if(stride < row_bytes || image.height > limit / stride) throw std::invalid_argument("Invalid or oversized BGR image stride");
+    // OpenCV's external-buffer constructor takes void*. Both models only read the input.
+    return cv::Mat(image.height, image.width, CV_8UC3, const_cast<uint8_t*>(image.data), stride);
+}
+
+}  // namespace
+
+OcrEngine* ocr_create_detector(const char* model_dir, int32_t max_side, float threshold) {
+    return guarded([&] {
+        if(max_side <= 0 || !(threshold >= 0 && threshold <= 1))
+            throw std::invalid_argument("Expected max_side > 0 and threshold in [0, 1]");
+        OCR::DetConfig config;
+        config.model_path = model_directory(model_dir) / "model";
+        config.infer_threads = 8;
+        config.padding = 0;
+        config.max_side_len = max_side;
+        config.box_thres = threshold;
+        config.bitmap_thres = 0.2f;
+        config.unclip_ratio = 1.4f;
+        return new Detector(config);
+    });
+}
+
+OcrEngine* ocr_create_recognizer(const char* model_dir) {
+    return guarded([&] {
+        const auto dir = model_directory(model_dir);
+        OCR::RecConfig config;
+        config.model_path = dir / "model";
+        config.keys_path = dir / "ppocr_keys.txt";
+        config.reco_threads = 8;
+        return new Recognizer(config);
+    });
+}
+
+const OcrResult* ocr_predict(OcrEngine* engine, const OcrImage* images, int32_t count) {
+    return guarded([&] {
+        if(!engine) throw std::invalid_argument("Missing OCR engine");
+        if(count < 0 || (count && !images)) throw std::invalid_argument("Invalid image batch");
+        std::vector<cv::Mat> views;
+        views.reserve(count);
+        for(int32_t i = 0; i < count; ++i) views.push_back(image_view(images[i]));
+        engine->predict(views);
+        engine->result.count = static_cast<uint32_t>(count);
+        return &engine->result;
+    });
+}
+
+void ocr_destroy(OcrEngine* engine) {
+    delete engine;
+}
+
+const char* ocr_last_error() {
+    return last_error;
+}

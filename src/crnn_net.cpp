@@ -1,114 +1,63 @@
 #include "crnn_net.h"
 
-#include "plog/Log.h"
-#include "plog/Record.h"
-
-#include <opencv2/core/mat.hpp>
-
-#include <mat.h>
-#include <option.h>
-
 #include <algorithm>
+#include <exception>
 #include <fstream>
-#include <utility>
+#include <limits>
+#include <stdexcept>
 
-namespace OCR
-{
+namespace OCR {
 
-CRNNNet::CRNNNet(const RecConfig &config)
-{
-    Initialize(config);
-}
-
-CRNNNet::CRNNNet(CRNNNet &&other) noexcept
-    : config_(std::exchange(other.config_, {}))
-    , net_(std::move(other.net_))
-    , keys_(std::move(other.keys_))
-{
-
-}
-
-CRNNNet & CRNNNet::operator = (CRNNNet &&other) noexcept
-{
-    if (this != &other)
-    {
-        config_ = std::exchange(other.config_, {});
-        net_ = std::move(other.net_);
-        keys_ = std::move(other.keys_);
-    }
-    return *this;
-}
-
-bool CRNNNet::Initialize(const RecConfig &config)
-{
-    config_ = config;
-
-    // create net
-    net_ = std::make_unique<ncnn::Net>();
-    net_->opt.num_threads = config_.infer_threads;
-    net_->opt.use_fp16_packed = config_.is_fp16;
-    net_->opt.use_fp16_storage = config_.is_fp16;
-    net_->opt.use_fp16_arithmetic = config_.is_fp16;
-
-    // load keys
+static std::vector<std::string> LoadKeys(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) throw std::runtime_error("Cannot open ppocr_keys.txt");
+    std::vector<std::string> keys;
     std::string line;
-    std::ifstream ifs{config_.keys_path};
-    if (!ifs.is_open())
-    {
-        PLOGE << "Failed to load keys " << config_.keys_path;
-        return false;
+    while (std::getline(file, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.find('\0') != std::string::npos) throw std::runtime_error("Unexpected NUL in ppocr_keys.txt");
+        keys.push_back(line);
     }
-    keys_.clear();
-    while (std::getline(ifs, line))
-        keys_.emplace_back(line);
-    PLOGD << "Total keys: " << keys_.size();
-
-    if (net_->load_param((config_.model_path + ".param").c_str()) ||
-        net_->load_model((config_.model_path + ".bin").c_str()))
-    {
-        PLOGE << "Failed to load model " << config_.model_path;
-        net_.reset();
-        return false;
-    }
-
-    return true;
+    if (file.bad() || keys.size() < 2) throw std::runtime_error("Invalid ppocr_keys.txt");
+    return keys;
 }
 
-std::vector<TextLine> CRNNNet::Rec(const std::vector<cv::Mat> &text_images) const
-{
-    std::vector<TextLine> text_lines(text_images.size());
+CRNNNet::CRNNNet(const RecConfig& config)
+    : reco_threads_(config.reco_threads), keys_(LoadKeys(config.keys_path)),
+      model_(config.model_path, config.infer_threads, config.is_fp16) {}
 
-    int num_lines = static_cast<int>(text_images.size());
-    #pragma omp parallel for num_threads(config_.reco_threads) schedule(dynamic)
-    for (int i = 0; i < num_lines; ++i)
-    {
-        text_lines[i] = Rec(text_images[i]);
+std::vector<TextLine> CRNNNet::Rec(const std::vector<cv::Mat>& images) const {
+    if (images.empty()) return {};
+    const int count = static_cast<int>(images.size());
+    const int threads = std::min(count, reco_threads_);
+    std::vector<TextLine> lines(count);
+    std::exception_ptr failure;
+    #pragma omp parallel for num_threads(threads) schedule(dynamic)
+    for (int i = 0; i < count; ++i) {
+        try {
+            lines[i] = Rec(images[i]);
+        } catch (...) {
+            // Exceptions must be caught on the OpenMP worker that threw them.
+            #pragma omp critical(ocr_rec_failure)
+            {
+                if (!failure) failure = std::current_exception();
+            }
+        }
     }
-
-    return text_lines;
+    if (failure) std::rethrow_exception(failure);
+    return lines;
 }
 
-TextLine CRNNNet::Rec(const cv::Mat &text_image) const
-{
-    // resize
-    float ratio = static_cast<float>(target_h_) / text_image.rows;
-    int rsz_w = std::max(1, static_cast<int>(text_image.cols * ratio));
-
-    ncnn::Mat blob = ncnn::Mat::from_pixels_resize(text_image.data, ncnn::Mat::PIXEL_BGR,
-        text_image.cols, text_image.rows, rsz_w, target_h_);
-    blob.substract_mean_normalize(mean_values_, norm_values_);
-
-    // inference
-    ncnn::Extractor ex = net_->create_extractor();
-    ncnn::Mat out;
-    if (ex.input("input", blob) != 0 || ex.extract("output", out) != 0 || out.empty())
-        return {};
-    if (out.w != static_cast<int>(keys_.size()))
-    {
-        PLOGE << "Unmatched scores: " << out.w << " != " << keys_.size();
-        return {};
-    }
+TextLine CRNNNet::Rec(const cv::Mat& image) const {
+    const float ratio = static_cast<float>(target_h_) / image.rows;
+    const float width = image.cols * ratio;
+    if (width > std::numeric_limits<int>::max() / (target_h_ * 3))
+        throw std::invalid_argument("Resized text line is too wide");
+    const int rsz_w = std::max(1, static_cast<int>(width));
+    auto out = model_.Run(image, rsz_w, target_h_, mean_values_, norm_values_);
+    if (static_cast<size_t>(out.w) != keys_.size())
+        throw std::runtime_error("Recognition class count does not match ppocr_keys.txt");
     return DecodeCTC(static_cast<const float*>(out.data), out.h, out.w, keys_);
 }
 
-}   // namespace OCR
+}  // namespace OCR

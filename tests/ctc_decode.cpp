@@ -26,7 +26,7 @@ int main() {
 
     auto line = decode({1, 2, 2, 0, 2, 1, 3, 3, 3, 1});
     check(line.text == "图图 OCR" && line.tokens.size() == 4, "CTC collapse or trim");
-    check(close(line.legacy_score, 0.5166666667), "legacy score includes trimmed spaces");
+    check(close(line.score, 0.5166666667), "line score includes trimmed spaces");
     const auto& t = line.tokens;
     check(t[0].offset == 0 && t[0].length == 3 && close(t[0].score, .2) && close(t[0].center, .2), "first run");
     check(t[1].offset == 3 && t[1].length == 3 && close(t[1].center, .45), "blank-separated repeat");
@@ -41,8 +41,8 @@ int main() {
     auto single = decode({2, 2, 2});
     check(single.tokens.size() == 1 && close(single.tokens.front().center, .5), "single run");
     auto spaces = decode({1, 0, 1});
-    check(spaces.text.empty() && spaces.tokens.empty() && close(spaces.legacy_score, .2), "only spaces");
+    check(spaces.text.empty() && spaces.tokens.empty() && close(spaces.score, .2), "only spaces");
     auto empty = decode({0, 0});
-    check(empty.text.empty() && empty.tokens.empty() && empty.legacy_score == 0, "only blanks");
+    check(empty.text.empty() && empty.tokens.empty() && empty.score == 0, "only blanks");
     std::cout << "CTC checks passed\n";
 }

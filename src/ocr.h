@@ -14,7 +14,29 @@
 extern "C" {
 #endif
 
-typedef struct Engine Engine;
+typedef struct OcrEngine OcrEngine;
+
+typedef struct OcrImage {
+    const uint8_t* data;  /* Top-down BGR8, borrowed only during ocr_predict. */
+    int32_t width;
+    int32_t height;
+    int32_t stride;       /* Bytes between rows. Zero means width * 3. */
+} OcrImage;
+
+typedef struct OcrPoint {
+    int32_t x;
+    int32_t y;
+} OcrPoint;
+
+typedef struct OcrBox {
+    OcrPoint points[4];  /* Top left, top right, bottom right, bottom left. */
+    float score;
+} OcrBox;
+
+typedef struct OcrDetection {
+    uint32_t box_count;
+    const OcrBox* boxes;  /* NULL when box_count is zero. */
+} OcrDetection;
 
 typedef struct OcrToken {
     uint32_t offset;  /* Byte offset into OcrLine.text (UTF-8). */
@@ -30,19 +52,32 @@ typedef struct OcrLine {
     const OcrToken* tokens;  /* NULL when token_count is zero. */
 } OcrLine;
 
+enum OcrResultKind {
+    OCR_DETECTION = 1,
+    OCR_RECOGNITION = 2
+};
+
 typedef struct OcrResult {
-    uint32_t count;
-    const OcrLine* lines;    /* Same order as the input images. */
+    uint32_t kind;   /* OcrResultKind */
+    uint32_t count;  /* One entry per input image, in input order. */
+    union {
+        const OcrDetection* detections;  /* OCR_DETECTION */
+        const OcrLine* lines;            /* OCR_RECOGNITION */
+    };
 } OcrResult;
 
-PPOCR_API Engine* create_engine(const char* path, int detect, int side, float threshold);
-PPOCR_API void destroy_engine(Engine* engine);
+/* NUL-terminated UTF-8 model directories on every platform. */
+PPOCR_API OcrEngine* ocr_create_detector(const char* model_dir, int32_t max_side, float threshold);
+PPOCR_API OcrEngine* ocr_create_recognizer(const char* model_dir);
+PPOCR_API void ocr_destroy(OcrEngine* engine);
 
-/* Contiguous BGR8 images, sizes = {height0, width0, height1, width1, ...}.
-   Both functions return NULL on error. Results and all nested pointers belong
-   to the engine until the next prediction on that engine or its destruction. */
-PPOCR_API const char* predict(Engine* engine, int detect, int count, unsigned char** pixels, int* sizes);
-PPOCR_API const OcrResult* predict_rec(Engine* engine, int count, unsigned char** pixels, int* sizes);
+/* Serialize calls on each engine. Results and nested pointers belong to that
+   engine until its next prediction or destruction. An empty batch is valid
+   and has a NULL array. Creation and prediction return NULL on failure. */
+PPOCR_API const OcrResult* ocr_predict(OcrEngine* engine, const OcrImage* images, int32_t count);
+
+/* Read on the calling thread before its next creation or prediction. */
+PPOCR_API const char* ocr_last_error(void);
 
 #ifdef __cplusplus
 }

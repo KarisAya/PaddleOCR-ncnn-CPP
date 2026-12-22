@@ -1,14 +1,10 @@
 #ifndef CRNN_NET_H_
 #define CRNN_NET_H_
 
-#include "common.h"
 #include "config.h"
+#include "ctc_decode.h"
+#include "model.h"
 
-#include <opencv2/core/mat.hpp>
-
-#include <net.h>
-
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -18,26 +14,14 @@ namespace OCR
 class CRNNNet
 {
 public:
-    CRNNNet() = default;
-    ~CRNNNet() = default;
     explicit CRNNNet(const RecConfig &config);
-
-    // enable move
-    CRNNNet(CRNNNet &&other) noexcept;
-    CRNNNet & operator = (CRNNNet &&other) noexcept;
-
-    // disable copy
-    CRNNNet(const CRNNNet &) = delete;
-    CRNNNet & operator = (const CRNNNet &) = delete;
-
-    bool Initialize(const RecConfig &config);
 
     std::vector<TextLine> Rec(const std::vector<cv::Mat> &text_images) const;
 
 private:
-    RecConfig config_{};
-    std::unique_ptr<ncnn::Net> net_{};
-    std::vector<std::string> keys_{};
+    int reco_threads_;
+    std::vector<std::string> keys_;
+    Model model_;
 
     static inline const int target_h_ = 48;
     static inline const float mean_values_[3]{127.5f, 127.5f, 127.5f};

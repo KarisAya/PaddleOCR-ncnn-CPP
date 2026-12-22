@@ -13,8 +13,7 @@ struct TextLine
 {
     std::string text;
     std::vector<OcrToken> tokens;
-    // The original JSON API averaged emitted scores before trimming whitespace.
-    double legacy_score = 0;
+    float score = 0;  // Mean of emitted scores before trimming whitespace.
 };
 
 TextLine DecodeCTC(const float* scores, int steps, int classes, const std::vector<std::string>& keys);

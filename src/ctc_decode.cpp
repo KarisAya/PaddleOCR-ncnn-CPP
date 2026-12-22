@@ -70,7 +70,7 @@ TextLine DecodeCTC(const float* scores, int steps, int classes, const std::vecto
         if (id != 0 && !keys[id].empty())
             line.tokens.back().center = (static_cast<float>(start) + t + 1) / (2.0f * steps);
     }
-    line.legacy_score = emitted ? sum / emitted : 0;
+    line.score = emitted ? static_cast<float>(sum / emitted) : 0;
     TrimTokens(line);
     return line;
 }

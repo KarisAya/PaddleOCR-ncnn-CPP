@@ -26,6 +26,14 @@
 namespace
 {
 
+std::vector<cv::Point> BoxPoints(const OcrBox& box)
+{
+    std::vector<cv::Point> points;
+    points.reserve(4);
+    for (const auto& point : box.points) points.emplace_back(point.x, point.y);
+    return points;
+}
+
 template <typename T>
 T GetJValue(const nlohmann::json &json, const std::vector<std::string> &keys, const T &dft)
 {
@@ -90,7 +98,7 @@ bool OCREngine::Initialize(const std::string &config_path)
     nlohmann::json j{};
     try
     {
-        std::ifstream config_file(config_path);
+        std::ifstream config_file(Utf8Path(config_path));
         j = nlohmann::json::parse(config_file, nullptr, true, true);
     }
     catch(const nlohmann::json::exception &e)
@@ -104,7 +112,7 @@ bool OCREngine::Initialize(const std::string &config_path)
 
     DetConfig &det_config = config_.det_config;
     det_config.infer_threads = GetThreads(GetJValue(j, {"det", "infer_threads"}, 1));
-    det_config.model_path = GetJValue(j, {"det", "model_path"}, std::string());
+    det_config.model_path = Utf8Path(GetJValue(j, {"det", "model_path"}, std::string()));
     det_config.padding = GetJValue(j, {"det","padding"}, 50);
     det_config.max_side_len = GetJValue(j, {"det","max_side_len"}, 50);
     det_config.box_thres = GetJValue(j, {"det", "box_thres"}, 0.4f);
@@ -123,25 +131,27 @@ bool OCREngine::Initialize(const std::string &config_path)
     RecConfig &rec_config = config_.rec_config;
     rec_config.infer_threads = GetThreads(GetJValue(j, {"rec", "infer_threads"}, 1));
     rec_config.reco_threads = GetThreads(GetJValue(j, {"rec", "reco_threads"}, 1));
-    rec_config.model_path = GetJValue(j, {"rec", "model_path"}, std::string());
-    rec_config.keys_path = GetJValue(j, {"rec", "keys_path"}, std::string());
+    rec_config.model_path = Utf8Path(GetJValue(j, {"rec", "model_path"}, std::string()));
+    rec_config.keys_path = Utf8Path(GetJValue(j, {"rec", "keys_path"}, std::string()));
     rec_config.is_fp16 = GetJValue(j, {"rec", "fp16"}, false);
 
     // show configs
     ShowConfig();
 
     // create nets
-    det_net_ = std::make_unique<DBNet>();
-    cls_net_ = std::make_unique<AngleNet>();
-    rec_net_ = std::make_unique<CRNNNet>();
-
-    if (!det_net_->Initialize(det_config) ||
-        !cls_net_->Initialize(cls_config) ||
-        !rec_net_->Initialize(rec_config))
+    try
     {
-        det_net_.reset();
-        cls_net_.reset();
-        rec_net_.reset();
+        auto det = std::make_unique<DBNet>(det_config);
+        auto cls = std::make_unique<AngleNet>();
+        if (!cls->Initialize(cls_config)) return false;
+        auto rec = std::make_unique<CRNNNet>(rec_config);
+        det_net_ = std::move(det);
+        cls_net_ = std::move(cls);
+        rec_net_ = std::move(rec);
+    }
+    catch (const std::exception& e)
+    {
+        PLOGE << e.what();
         return false;
     }
 
@@ -174,7 +184,7 @@ std::vector<OCRResult> OCREngine::Run(const cv::Mat &image) const
     std::vector<cv::Mat> text_images(text_boxes.size());
     for (size_t i = 0; i < text_boxes.size(); ++i)
     {
-        text_images[i] = GetRotatedCropImage(image, text_boxes[i].points);
+        text_images[i] = GetRotatedCropImage(image, BoxPoints(text_boxes[i]));
     }
 
     // 2. Handle Angle
@@ -242,7 +252,7 @@ void OCREngine::ShowConfig() const
     PLOGD << "---------------------------------------";
 }
 
-void OCREngine::SaveResults(const cv::Mat &image, std::vector<TextBox> &text_boxes,
+void OCREngine::SaveResults(const cv::Mat &image, const std::vector<OcrBox> &text_boxes,
     std::vector<cv::Mat> &text_images, std::vector<OCRResult> &results,
     const std::string folder_name) const
 {
@@ -254,7 +264,7 @@ void OCREngine::SaveResults(const cv::Mat &image, std::vector<TextBox> &text_box
         // save det results
         cv::Mat det_image = image.clone();
         for (size_t i = 0; i < text_boxes.size(); ++i)
-            cv::polylines(det_image, text_boxes[i].points, true, cv::Scalar(255.0, 0.0, 0.0), 2);
+            cv::polylines(det_image, BoxPoints(text_boxes[i]), true, cv::Scalar(255.0, 0.0, 0.0), 2);
         cv::imwrite(folder_name + "/det.jpg", det_image);
 
         // print boxes

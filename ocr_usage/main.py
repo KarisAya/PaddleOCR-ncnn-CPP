@@ -30,12 +30,12 @@ def crop(image, boxes):
 
 def benchmark(label, detector, recognizer, images, reference):
     first = next(iter(images.values()))
-    list(recognizer.read(crop(first, detector.detect(first, CONFIDENCE))))
+    list(recognizer.read(crop(first, detector.detect(first))))
 
     rows = {}
     for name, image in images.items():
         start = clock()
-        boxes = detector.detect(image, CONFIDENCE)
+        boxes = detector.detect(image)
         middle = clock()
         crops = crop(image, boxes)
         lines = list(recognizer.read(crops))
@@ -55,7 +55,7 @@ def benchmark(label, detector, recognizer, images, reference):
 
 
 def main():
-    from ncnn_backend import DLL_LOAD_SECONDS, Engine
+    import ncnn_backend as ncnn
 
     images = {}
     for path in sorted((ROOT / "OCR测试图片").iterdir()):
@@ -67,7 +67,7 @@ def main():
     models = ROOT / "models"
     reference = {}
     outputs = []
-    startup = {"NCNN768": DLL_LOAD_SECONDS, "NCNN4000": DLL_LOAD_SECONDS}
+    startup = {"NCNN768": ncnn.DLL_LOAD_SECONDS, "NCNN4000": ncnn.DLL_LOAD_SECONDS}
     for label, side in (("NCNN768", 768), ("NCNN4000", 4000), ("Torch", None)):
         if side is None:
             start_import = clock()
@@ -76,11 +76,11 @@ def main():
             startup[label] = clock() - start_import
             from torch_backend import Detector, Recognizer
 
-            detector = Detector()
+            detector = Detector(confidence=CONFIDENCE)
             recognizer = Recognizer()
         else:
-            detector = Engine(str(models / "PP-OCRv6_medium_det"), True, side)
-            recognizer = Engine(str(models / "PP-OCRv6_medium_rec"), False, side)
+            detector = ncnn.Detector(models / "PP-OCRv6_medium_det", side=side, confidence=CONFIDENCE)
+            recognizer = ncnn.Recognizer(models / "PP-OCRv6_medium_rec")
         rows = benchmark(label, detector, recognizer, images, reference)
         output = out / f"{label}.json"
         output.write_text(json.dumps(rows, ensure_ascii=False, allow_nan=False), encoding="utf-8")

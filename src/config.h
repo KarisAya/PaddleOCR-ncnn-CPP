@@ -1,6 +1,7 @@
 #ifndef CONFIG_H_
 #define CONFIG_H_
 
+#include <filesystem>
 #include <string>
 
 namespace OCR
@@ -9,7 +10,7 @@ namespace OCR
 struct DetConfig
 {
     int infer_threads{1};
-    std::string model_path;
+    std::filesystem::path model_path;
     int padding{50};
     int max_side_len{1024};
     float box_thres{0.5f};
@@ -32,8 +33,8 @@ struct RecConfig
 {
     int infer_threads{1};
     int reco_threads{1};
-    std::string model_path;
-    std::string keys_path;
+    std::filesystem::path model_path;
+    std::filesystem::path keys_path;
     bool is_fp16{false};
 };
 

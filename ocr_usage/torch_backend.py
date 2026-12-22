@@ -7,13 +7,14 @@ ROOT = Path(__file__).resolve().parent
 
 
 class Detector:
-    def __init__(self):
+    def __init__(self, confidence=0.45):
+        self.confidence = confidence
         torch.set_num_threads(min(8, torch.get_num_threads()))
         model = ROOT / "models" / "PP-OCRv6_medium_det_safetensors"
         self.processor = AutoImageProcessor.from_pretrained(model, local_files_only=True)
         self.model = AutoModelForObjectDetection.from_pretrained(model, local_files_only=True).eval()
 
-    def detect(self, image, confidence):
+    def detect(self, image):
         import torch
 
         with torch.inference_mode():
@@ -24,7 +25,7 @@ class Detector:
                 prediction,
                 target_sizes=inputs.target_sizes,
                 threshold=0.2,
-                box_threshold=confidence,
+                box_threshold=self.confidence,
                 unclip_ratio=1.4,
                 max_candidates=3000,
             )[0]
