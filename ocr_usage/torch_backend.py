@@ -49,4 +49,9 @@ class Recognizer:
                 inputs = self.processor(images=crops[i : i + 4], return_tensors="pt")
                 result = self.model(pixel_values=inputs.pixel_values)
                 for row in self.processor.post_process_text_recognition(result):
-                    yield row["text"], round(row["score"], 6) if row["text"] else 0.0
+                    # Keep the reference processor's decoding and timing intact.
+                    yield {
+                        "text": row["text"],
+                        "score": round(row["score"], 6) if row["text"] else 0.0,
+                        "tokens": None,
+                    }

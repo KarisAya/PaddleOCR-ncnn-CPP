@@ -19,8 +19,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <string>
-#include <string_view>
 
 #include "clipper2/clipper.core.h"
 #include "clipper2/clipper.h"
@@ -165,18 +163,6 @@ cv::Mat GetRotatedCropImage(const cv::Mat& image, std::vector<cv::Point> points)
         return dst;
     }
     return text_image;
-}
-
-void Trim(std::string& s) {
-    const std::string_view pattern{" \t\n\r\f\v"};
-    auto l = s.find_first_not_of(pattern);
-    if(l == std::string::npos) {
-        s.clear();
-        return;
-    }
-    auto r = s.find_last_not_of(pattern);
-    s.erase(r + 1);
-    if(l > 0) s.erase(0, l);
 }
 
 }  // namespace OCR

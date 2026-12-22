@@ -1,7 +1,5 @@
 #include "crnn_net.h"
 
-#include "utils.h"
-
 #include "plog/Log.h"
 #include "plog/Record.h"
 
@@ -12,7 +10,6 @@
 
 #include <algorithm>
 #include <fstream>
-#include <iterator>
 #include <utility>
 
 namespace OCR
@@ -95,7 +92,7 @@ TextLine CRNNNet::Rec(const cv::Mat &text_image) const
 {
     // resize
     float ratio = static_cast<float>(target_h_) / text_image.rows;
-    int rsz_w = static_cast<int>(text_image.cols * ratio);
+    int rsz_w = std::max(1, static_cast<int>(text_image.cols * ratio));
 
     ncnn::Mat blob = ncnn::Mat::from_pixels_resize(text_image.data, ncnn::Mat::PIXEL_BGR,
         text_image.cols, text_image.rows, rsz_w, target_h_);
@@ -103,48 +100,15 @@ TextLine CRNNNet::Rec(const cv::Mat &text_image) const
 
     // inference
     ncnn::Extractor ex = net_->create_extractor();
-    ex.input("input", blob);
     ncnn::Mat out;
-    ex.extract("output", out);
-
-    // decode output and get TextLine
-    float *arr = reinterpret_cast<float *>(out.data);
-    std::vector<float> scores(arr, arr + out.h * out.w);
-
-    return Score2TextLine(scores, out.h, out.w);
-}
-
-TextLine CRNNNet::Score2TextLine(const std::vector<float> &scores, const int rows, const int cols) const
-{
-    if (cols != static_cast<int>(keys_.size()))
+    if (ex.input("input", blob) != 0 || ex.extract("output", out) != 0 || out.empty())
+        return {};
+    if (out.w != static_cast<int>(keys_.size()))
     {
-        PLOGE << "Unmatched scores: " << cols << " != " << keys_.size();
-        return TextLine{};
+        PLOGE << "Unmatched scores: " << out.w << " != " << keys_.size();
+        return {};
     }
-
-    std::string text;
-    std::vector<float> text_scores;
-    int prev_i = -1;
-    const int blank_i = 0;
-
-    for (int i = 0; i < rows; ++i)
-    {
-        auto max_it = std::max_element(scores.begin() + i * cols, scores.begin() + (i + 1) * cols);
-        int max_i = static_cast<int>(std::distance(scores.begin(), max_it));
-        max_i %= cols;
-        float max_v = *max_it;
-
-        if (max_i != blank_i && max_i != prev_i)
-        {
-            text.append(keys_[max_i]);
-            text_scores.emplace_back(max_v);
-        }
-        prev_i = max_i;
-    }
-
-    Trim(text);
-
-    return {std::move(text), std::move(text_scores)};
+    return DecodeCTC(static_cast<const float*>(out.data), out.h, out.w, keys_);
 }
 
 }   // namespace OCR

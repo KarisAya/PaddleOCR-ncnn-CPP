@@ -39,6 +39,7 @@ add_library(ocr SHARED
     bridge.cpp
     "${ocr_source_dir}/db_net.cpp"
     "${ocr_source_dir}/crnn_net.cpp"
+    "${ocr_source_dir}/ctc_decode.cpp"
     "${ocr_source_dir}/utils.cpp"
     "${ocr_source_dir}/3rdparty/clipper2/clipper.engine.cpp"
     "${ocr_source_dir}/3rdparty/clipper2/clipper.offset.cpp"
@@ -59,3 +60,11 @@ if(MSVC)
 endif()
 target_include_directories(ocr PRIVATE "${ocr_source_dir}" "${ocr_source_dir}/3rdparty")
 target_link_libraries(ocr PRIVATE ${OpenCV_LIBS} ncnn OpenMP::OpenMP_CXX)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(ctc_decode_test tests/ctc_decode.cpp "${ocr_source_dir}/ctc_decode.cpp")
+    target_include_directories(ctc_decode_test PRIVATE "${ocr_source_dir}")
+    target_compile_features(ctc_decode_test PRIVATE cxx_std_17)
+    add_test(NAME ctc_decode COMMAND ctc_decode_test)
+endif()

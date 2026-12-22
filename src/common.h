@@ -1,8 +1,9 @@
 #ifndef COMMON_H_
 #define COMMON_H_
 
+#include "ctc_decode.h"
+
 #include <vector>
-#include <string>
 
 #include <opencv2/core/types.hpp>
 
@@ -13,12 +14,6 @@ struct TextBox
 {
     std::vector<cv::Point> points;
     float score;
-};
-
-struct TextLine
-{
-    std::string text;
-    std::vector<float> scores;
 };
 
 struct Angle

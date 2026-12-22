@@ -44,8 +44,6 @@ private:
     static inline const float norm_values_[3]{1.0f / 127.5f, 1.0f / 127.5f, 1.0f / 127.5f};
 
     TextLine Rec(const cv::Mat &text_image) const;
-
-    TextLine Score2TextLine(const std::vector<float> &scores, const int rows, const int cols) const;
 };
 
 }   // namespace OCR

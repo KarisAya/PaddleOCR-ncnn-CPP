@@ -83,7 +83,7 @@ jobs:
         shell: pwsh
         run: |
           $archive = "paddleocr-ncnn-$env:GITHUB_REF_NAME-$env:PLATFORM.zip"
-          Compress-Archive -LiteralPath @("build/$env:PLATFORM/$env:OCR_LIBRARY", "LICENSE") -DestinationPath $archive
+          Compress-Archive -LiteralPath @("build/$env:PLATFORM/$env:OCR_LIBRARY", "src/ocr.h", "LICENSE") -DestinationPath $archive
 
       - uses: actions/upload-artifact@v4
         with:

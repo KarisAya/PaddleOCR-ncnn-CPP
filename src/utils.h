@@ -4,7 +4,6 @@
 #include <opencv2/core/mat.hpp>
 #include <opencv2/core/types.hpp>
 
-#include <string>
 #include <vector>
 
 namespace OCR
@@ -21,8 +20,6 @@ float GetUnclipDistance(const std::vector<cv::Point2f> &boxes, const float uncli
 cv::RotatedRect Unclip(const std::vector<cv::Point2f> &boxes, const float unclip_ratio);
 
 cv::Mat GetRotatedCropImage(const cv::Mat &image, std::vector<cv::Point> points);
-
-void Trim(std::string &s);
 
 }   // namespace OCR
 
