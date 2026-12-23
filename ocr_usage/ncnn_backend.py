@@ -64,11 +64,14 @@ class OcrResult(c.Structure):
 
 
 root = Path(__file__).resolve().parent.parent
-if os.name == "nt":
-    library = root / "build/windows-x86_64/ppocr_ncnn.dll"
-else:
-    arch = "arm64" if platform.machine().lower() in ("aarch64", "arm64") else "x86_64"
-    library = root / "build" / f"linux-{arch}" / "libocr.so"
+system, filename = {
+    "Windows": ("windows", "ppocr_ncnn.dll"),
+    "Linux": ("linux", "libppocr_ncnn.so"),
+    "Darwin": ("macos", "libppocr_ncnn.dylib"),
+}[platform.system()]
+machine = platform.machine().lower()
+arch = {"amd64": "x86_64", "aarch64": "arm64"}.get(machine, machine)
+library = root / "build" / f"{system}-{arch}" / filename
 
 _load_started = perf_counter()
 lib = c.CDLL(str(library))

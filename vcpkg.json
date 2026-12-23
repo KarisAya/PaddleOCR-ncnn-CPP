@@ -1,0 +1,16 @@
+{
+  "name": "ppocr-ncnn",
+  "builtin-baseline": "3c4ea3196d48f9df139198f0ead8217e64f1ae34",
+  "dependencies": [
+    "clipper2",
+    "ncnn",
+    {
+      "name": "opencv4",
+      "default-features": false,
+      "features": [
+        "intrinsics",
+        "thread"
+      ]
+    }
+  ]
+}

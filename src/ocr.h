@@ -3,9 +3,8 @@
 
 #include <stdint.h>
 
-#ifdef ocr_EXPORTS
-#include "ocr_export.h"
-#define PPOCR_API OCR_EXPORT
+#ifdef ppocr_ncnn_EXPORTS
+#include "ppocr_ncnn_export.h"
 #else
 #define PPOCR_API
 #endif

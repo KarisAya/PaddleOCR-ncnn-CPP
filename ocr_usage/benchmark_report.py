@@ -38,11 +38,11 @@ def write_benchmark_report(
             "",
             "## 加载与导入耗时",
             "",
-            "NCNN768 与 NCNN4000 共用一次 `ppocr_ncnn.dll` 加载。PyTorch 记录 `import torch` 的耗时。模型初始化和预热另行执行。",
+            "NCNN768 与 NCNN4000 共用一次 `ppocr_ncnn` 动态库加载。PyTorch 记录 `import torch` 的耗时。模型初始化和预热另行执行。",
             "",
             "| 项目 | " + " | ".join(backend_names) + " |",
             "| --- |" + " ---: |" * len(backends),
-            "| DLL 加载 / PyTorch 导入 | " + " | ".join(startup_cells) + " |",
+            "| 动态库加载 / PyTorch 导入 | " + " | ".join(startup_cells) + " |",
         ])
 
     report.extend([

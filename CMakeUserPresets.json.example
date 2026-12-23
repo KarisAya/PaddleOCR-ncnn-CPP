@@ -5,7 +5,7 @@
       "name": "linux-arm64-local",
       "inherits": "linux-arm64",
       "binaryDir": "$env{HOME}/ocr-build/linux-arm64",
-      "environment": { "CMAKE_BUILD_PARALLEL_LEVEL": "6" }
+      "environment": { "VCPKG_MAX_CONCURRENCY": "6", "CMAKE_BUILD_PARALLEL_LEVEL": "6" }
     }
   ],
   "buildPresets": [

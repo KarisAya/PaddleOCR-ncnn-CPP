@@ -1,7 +1,5 @@
 # 说明
 
-本项目完全用 GCC 编译。
-
 Det 模型为 [PP-OCRv6-Det Medium](https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_safetensors)
 Rec 模型为 [PP-OCRv6-Rec Medium](https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_safetensors)
 
@@ -16,13 +14,14 @@ Rec 模型需包含 `model.bin`, `model.param`, `ppocr_keys.txt`
 
 ## 准备动态库和模型
 
-按[编译说明](#编译)生成与调用进程架构匹配的动态库。将对应文件复制到应用目录，保留文件名。
+从 Release 下载与调用进程架构匹配的预编译包，或按[编译说明](#编译)自行构建。将 `ppocr_ncnn` 动态库复制到应用目录，保留文件名。
 
-| 运行环境       | 编译产物                              |
-| -------------- | ------------------------------------- |
-| Windows x86-64 | `build/windows-x86_64/ppocr_ncnn.dll` |
-| Linux x86-64   | `build/linux-x86_64/libocr.so`        |
-| Linux arm64    | `build/linux-arm64/libocr.so`         |
+| 运行环境 | CMake preset | 本地构建产物 |
+| --- | --- | --- |
+| Windows x86-64 | `windows-x86_64` | `build/windows-x86_64/ppocr_ncnn.dll` |
+| Linux x86-64 | `linux-x86_64` | `build/linux-x86_64/libppocr_ncnn.so` |
+| Linux arm64 | `linux-arm64` | `build/linux-arm64/libppocr_ncnn.so` |
+| macOS Apple Silicon | `macos-arm64` | `build/macos-arm64/libppocr_ncnn.dylib` |
 
 下文的 C/C++ 示例从应用目录运行。目录名可以自定，模型文件名固定。检测和识别可以单独使用。处理已经裁好并转正的行图时，只需要识别模型和配套字典。
 
@@ -181,14 +180,18 @@ int main() {
 }
 ```
 
-Windows（MinGW-w64）和 Linux 分别使用以下命令编译。
+在动态库所在目录编译示例。Windows 使用 MinGW-w64。
 
 ```cmd
 g++ -std=c++17 read.cpp ppocr_ncnn.dll -o read.exe
 ```
 
 ```bash
-g++ -std=c++17 read.cpp -L. -locr -Wl,-rpath,'$ORIGIN' -o read
+# Linux
+g++ -std=c++17 read.cpp -L. -lppocr_ncnn -Wl,-rpath,'$ORIGIN' -o read
+
+# macOS
+clang++ -std=c++17 read.cpp -L. -lppocr_ncnn -Wl,-rpath,@loader_path -o read
 ```
 
 ## Python 从整图提取文字和位置
@@ -224,11 +227,11 @@ Python 封装接收 RGB 图片，负责转换为 BGR，并在返回前将所有�
 
 ## 加载与导入耗时
 
-NCNN768 与 NCNN4000 共用一次 `ppocr_ncnn.dll` 加载。PyTorch 记录 `import torch` 的耗时。模型初始化和预热另行执行。
+NCNN768 与 NCNN4000 共用一次 `ppocr_ncnn` 动态库加载。PyTorch 记录 `import torch` 的耗时。模型初始化和预热另行执行。
 
 | 项目                    |            PyTorch |            NCNN768 |           NCNN4000 |
 | ----------------------- | -----------------: | -----------------: | -----------------: |
-| DLL 加载 / PyTorch 导入 | 5779.47 ms (1.00×) | 2.10 ms (2752.91×) | 2.10 ms (2752.91×) |
+| 动态库加载 / PyTorch 导入 | 5779.47 ms (1.00×) | 2.10 ms (2752.91×) | 2.10 ms (2752.91×) |
 
 ## 各图片耗时
 
@@ -251,50 +254,25 @@ NCNN768 与 NCNN4000 共用一次 `ppocr_ncnn.dll` 加载。PyTorch 记录 `impo
 
 # 编译
 
-## 准备依赖
+使用 CMake 3.21+、Ninja 和已初始化的 vcpkg，设置 `VCPKG_ROOT` 指向 vcpkg 根目录。首次配置时，CMake 会按 [vcpkg.json](vcpkg.json) 安装 ncnn、OpenCV 4 和 Clipper2。四个 preset 都静态链接这些依赖。
 
-安装 CMake 3.21 或更新版本、Ninja 和目标所需的 GCC 工具链。从下列发布页下载源码压缩包，按指定文件名放入仓库的 `deps/` 目录。CMake 会解压源码、构建静态依赖并链接 OCR 动态库。
+- Windows 使用 MinGW-w64 GCC 和 libgomp（MSYS2 UCRT64）。
+- Linux 使用 GCC。`linux-arm64` 也支持在 x86-64 Linux 上用 `aarch64-linux-gnu-g++` 交叉编译。运行时需要兼容的 glibc、libstdc++ 和 libgomp。
+- macOS 使用 Apple Clang 和 Homebrew 的 `libomp`。配置前执行 `export CMAKE_PREFIX_PATH="$(brew --prefix libomp)"`。
 
-| 依赖                                                                                | 压缩包路径                           |
-| ----------------------------------------------------------------------------------- | ------------------------------------ |
-| [ncnn 20261020](https://github.com/Tencent/ncnn/releases#release-20261020) 完整源码 | `deps/ncnn-20261020-full-source.zip` |
-| [OpenCV 5.1.0](https://github.com/opencv/opencv/releases/tag/5.1.0) 源码            | `deps/opencv-5.1.0.zip`              |
-
-## 选择平台并编译
-
-| Preset | 工具链 | 产物 |
-| --- | --- | --- |
-| `windows-x86_64` | Windows 上的 x86-64 MinGW-w64 GCC（如 MSYS2 UCRT64） | `build/windows-x86_64/ppocr_ncnn.dll` |
-| `linux-x86_64` | x86-64 Linux 上的原生 GCC | `build/linux-x86_64/libocr.so` |
-| `linux-arm64` | arm64 Linux 上的原生 GCC，或 x86-64 Linux 上的 `aarch64-linux-gnu-g++` | `build/linux-arm64/libocr.so` |
-
-将工具链和 Ninja 加入 `PATH`，在仓库根目录运行。以下以 Windows 为例，Linux 将两处 preset 名替换为表中对应名称。
+在仓库根目录执行以下命令。将 `windows-x86_64` 换成[平台表](#准备动态库和模型)里的 preset。前两步生成动态库，后两步在本机运行测试并将发布文件放入 `package/`。
 
 ```sh
 cmake --preset windows-x86_64
 cmake --build --preset windows-x86_64
+ctest --test-dir build/windows-x86_64 --output-on-failure
+cmake --install build/windows-x86_64 --prefix package --strip
 ```
 
-在 Ubuntu 上，使用 `sudo apt-get install cmake ninja-build g++` 安装原生构建工具。交叉编译 arm64 时，再安装 `g++-aarch64-linux-gnu`。
+测试使用临时生成的小模型，覆盖 UTF-8 路径、批次顺序、行步长、错误处理和 CTC 解码。交叉编译时请在目标平台或模拟器上运行测试。
 
-## 本机配置
+如需把构建目录放在 WSL 的 Linux 文件系统，可将 [CMakeUserPresets.json.example](CMakeUserPresets.json.example) 复制为 `CMakeUserPresets.json`，再使用 `linux-arm64-local`。`VCPKG_MAX_CONCURRENCY` 和 `CMAKE_BUILD_PARALLEL_LEVEL` 分别控制依赖和项目的编译并行度。
 
-将 `CMakeUserPresets.json.example` 复制为仓库根目录下的 `CMakeUserPresets.json`，再按需修改。示例中的 `linux-arm64-local` 继承 `linux-arm64`，将中间文件放在 Linux 文件系统，适合 WSL。
+## 预编译包
 
-```sh
-cp CMakeUserPresets.json.example CMakeUserPresets.json
-cmake --preset linux-arm64-local
-cmake --build --preset linux-arm64-local
-```
-
-在本机 preset 的 `cacheVariables` 中可用 `OCR_DEPS_DIR` 指定压缩包目录，也可以通过 `ncnn_DIR` 和 `OpenCV_DIR` 指定与目标工具链匹配的现有 CMake 包目录。用 `CMAKE_BUILD_PARALLEL_LEVEL` 环境变量可限制包括依赖在内的并行编译数。
-
-运行 Linux 产物时，目标系统需要提供与构建工具链兼容的 glibc、`libstdc++` 和 OpenMP 运行库 `libgomp`。
-
-## 接口测试
-
-构建 preset 默认编译测试。在对应的原生平台上运行 CTest，替换为实际 preset 的构建目录。测试用临时生成的小模型检查 UTF-8 路径、批次顺序、行步长、错误处理和 CTC 解码。
-
-```sh
-ctest --test-dir build/windows-x86_64/cmake/ocr --output-on-failure
-```
+在 GitHub Actions 手动运行 [Build release](.github/workflows/release.yml)，可下载四个平台的 ZIP 包。每个包包含动态库、`ocr.h` 和许可证，模型需单独准备。推送 `v*` 标签时，工作流会将四个包附到对应的 GitHub Release，首次创建时保存为草稿。

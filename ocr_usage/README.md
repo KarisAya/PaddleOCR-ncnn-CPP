@@ -1,6 +1,6 @@
 # OCR 调用示例
 
-先按[仓库编译说明](../README.md#编译)生成当前平台的动态库，再进入 `ocr_usage` 目录。使用仓库中的模型和 `uv.lock` 即可运行示例。
+先按[仓库编译说明](../README.md#编译)构建动态库，或把预编译包中的动态库放到[平台表](../README.md#准备动态库和模型)指定的 `build/<preset>/` 目录。Python 会按当前进程的平台和架构加载对应文件。进入 `ocr_usage` 目录后，使用仓库中的模型和 `uv.lock` 即可运行示例。
 
 ```bash
 cd ocr_usage

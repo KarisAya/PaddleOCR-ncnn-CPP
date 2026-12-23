@@ -1,2 +1,2 @@
 CompileFlags:
-  CompilationDatabase: build/windows-x86_64/cmake/ocr
+  CompilationDatabase: build/windows-x86_64

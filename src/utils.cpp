@@ -1,28 +1,13 @@
 #include "utils.h"
 
-#include <opencv2/core/hal/interface.h>
-
-#include <opencv2/core.hpp>
-#include <opencv2/core/base.hpp>
-#include <opencv2/core/mat.inl.hpp>
-#include <opencv2/core/matx.hpp>
-#include <opencv2/core/matx.inl.hpp>
-#include <opencv2/core/traits.hpp>
-#include <opencv2/imgproc.hpp>
-
-#if __has_include(<opencv2/geometry/2d.hpp>)
-#include <opencv2/geometry/2d.hpp>
-#endif
-
+#include <clipper2/clipper.h>
 #include <omp.h>
+#include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-
-#include "clipper2/clipper.core.h"
-#include "clipper2/clipper.h"
-#include "clipper2/clipper.offset.h"
 
 namespace OCR {
 
