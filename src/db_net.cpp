@@ -1,7 +1,8 @@
 #include "db_net.h"
 
-#include <algorithm>
 #include <clipper2/clipper.h>
+
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -152,7 +153,7 @@ std::vector<DetResult> FindBoxes(const cv::Mat& pred, cv::Size image_size, float
             box.corners.points[j] = {x, y};
         }
         // Clipping at image edges can collapse adjacent corners.
-        if (ValidRect(box.corners, image_size)) text_boxes.push_back(box);
+        if(ValidRect(box.corners, image_size)) text_boxes.push_back(box);
     }
     std::reverse(text_boxes.begin(), text_boxes.end());
 
@@ -163,17 +164,17 @@ std::vector<DetResult> FindBoxes(const cv::Mat& pred, cv::Size image_size, float
 
 bool ValidRect(const RectCorners& rect, cv::Size size) {
     const auto& p = rect.points;
-    for (const auto& point : p) {
-        if (point.x < 0 || point.x >= size.width || point.y < 0 || point.y >= size.height) return false;
+    for(const auto& point : p) {
+        if(point.x < 0 || point.x >= size.width || point.y < 0 || point.y >= size.height) return false;
     }
     // Every turn must be clockwise in image coordinates, including at the closing edge.
-    for (int i = 0; i < 4; ++i) {
+    for(int i = 0; i < 4; ++i) {
         const auto& a = p[i];
         const auto& b = p[(i + 1) % 4];
         const auto& c = p[(i + 2) % 4];
         const int64_t dx = b.x - a.x;
         const int64_t dy = b.y - a.y;
-        if (dx * (c.y - b.y) <= dy * (c.x - b.x)) return false;
+        if(dx * (c.y - b.y) <= dy * (c.x - b.x)) return false;
     }
     return true;
 }

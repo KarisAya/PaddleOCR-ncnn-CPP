@@ -1,22 +1,22 @@
 #ifndef CRNN_NET_H_
 #define CRNN_NET_H_
 
-#include "ctc_decode.h"
-#include "model.h"
-
 #include <filesystem>
 #include <string>
 #include <vector>
 
+#include "ctc_decode.h"
+#include "model.h"
+
 namespace OCR {
 
 class CRNNNet {
-public:
+   public:
     explicit CRNNNet(const std::filesystem::path& model_dir);
     TextLine Rec(const cv::Mat& image) const;
     std::vector<TextLine> Rec(const std::vector<cv::Mat>& images) const;
 
-private:
+   private:
     std::vector<std::string> keys_;
     Model model_;
 

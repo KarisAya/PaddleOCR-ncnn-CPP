@@ -1,18 +1,19 @@
 #ifndef OCR_MODEL_H_
 #define OCR_MODEL_H_
 
-#include <filesystem>
 #include <net.h>
+
+#include <filesystem>
 #include <opencv2/core/mat.hpp>
 
 namespace OCR {
 
 class Model {
-public:
+   public:
     Model(const std::filesystem::path& model_dir, int threads);
     ncnn::Mat Run(const cv::Mat& image, int width, int height, const float* mean, const float* norm) const;
 
-private:
+   private:
     ncnn::Net net_;
 };
 

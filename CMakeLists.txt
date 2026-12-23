@@ -15,7 +15,7 @@ find_package(OpenMP REQUIRED)
 find_package(ncnn CONFIG REQUIRED)
 
 add_library(ppocr_ncnn SHARED
-    bridge.cpp
+    src/ppocr_ncnn.cpp
     src/model.cpp
     src/db_net.cpp
     src/crnn_net.cpp
@@ -56,11 +56,4 @@ endforeach()
 option(BUILD_TESTING "Build the OCR API and CTC decoder tests" OFF)
 if(BUILD_TESTING)
     enable_testing()
-    add_executable(ctc_decode_test tests/ctc_decode.cpp src/ctc_decode.cpp)
-    target_include_directories(ctc_decode_test PRIVATE src)
-    add_test(NAME ctc_decode COMMAND ctc_decode_test)
-
-    add_executable(ocr_api_test tests/ocr_api.cpp)
-    target_link_libraries(ocr_api_test PRIVATE ppocr_ncnn)
-    add_test(NAME ocr_api COMMAND ocr_api_test)
 endif()

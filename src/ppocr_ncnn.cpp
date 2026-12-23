@@ -1,3 +1,5 @@
+#include "ppocr_ncnn.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -11,7 +13,6 @@
 
 #include "crnn_net.h"
 #include "db_net.h"
-#include "ocr.h"
 
 struct OcrModel {
     using Network = std::variant<OCR::DBNet, OCR::CRNNNet>;
