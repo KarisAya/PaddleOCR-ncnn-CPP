@@ -1,2 +1,2 @@
 *.sh text eol=lf
-build-windows-x86_64.cmd text eol=crlf
+release.cmd text eol=crlf

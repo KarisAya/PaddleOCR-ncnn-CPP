@@ -1,4 +1,10 @@
 cmake_minimum_required(VERSION 3.21)
+
+option(BUILD_TESTING "Build the OCR integration tests" OFF)
+if(BUILD_TESTING)
+    list(APPEND VCPKG_MANIFEST_FEATURES tests)
+endif()
+
 project(ppocr_ncnn LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -47,13 +53,19 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 install(TARGETS ppocr_ncnn RUNTIME DESTINATION . LIBRARY DESTINATION .)
-install(FILES src/ocr.h LICENSE DESTINATION .)
+install(FILES src/ppocr_ncnn.h LICENSE DESTINATION .)
 foreach(dep IN ITEMS clipper2 ncnn opencv4 zlib)
     install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/${dep}/copyright"
         DESTINATION licenses RENAME "${dep}.txt")
 endforeach()
 
-option(BUILD_TESTING "Build the OCR API and CTC decoder tests" OFF)
 if(BUILD_TESTING)
     enable_testing()
+    find_package(PNG REQUIRED)
+    add_executable(ocr_test tests/main.cpp tests/read_page.cpp tests/read_lines.cpp)
+    target_link_libraries(ocr_test PRIVATE ppocr_ncnn PNG::PNG)
+    foreach(test IN ITEMS read_page read_lines)
+        add_test(NAME ${test} COMMAND ocr_test ${test}
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endforeach()
 endif()

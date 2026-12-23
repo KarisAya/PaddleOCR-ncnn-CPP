@@ -12,5 +12,11 @@
         "thread"
       ]
     }
-  ]
+  ],
+  "features": {
+    "tests": {
+      "description": "Decode the OCR test image",
+      "dependencies": ["libpng"]
+    }
+  }
 }
