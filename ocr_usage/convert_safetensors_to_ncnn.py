@@ -16,7 +16,7 @@ from transformers import PPOCRV6MediumDetForObjectDetection, PPOCRV6SmallRecForT
 
 from typing import cast
 
-MODELS = Path(__file__).resolve().parents[1] / "models"
+MODELS = Path(__file__).parent / "models"
 # Two shapes let pnnx infer dynamic spatial dimensions.
 SUPPORTED = {
     "pp_ocrv6_medium_det": (PPOCRV6MediumDetForObjectDetection, (320, 320), (256, 384)),
@@ -89,7 +89,7 @@ def export_keys(source, destination, num_classes):
 
 
 @torch.no_grad()
-def convert(source):
+def convert(source: Path):
     kind = json.loads((source / "config.json").read_text(encoding="utf-8"))["model_type"]
     if kind not in SUPPORTED:
         raise ValueError(f"Unsupported model_type: {kind}")
@@ -109,7 +109,7 @@ def convert(source):
         for name, layer in list(model.named_modules()):
             if isinstance(layer, PPOCRV6SmallRecAttention):
                 model.set_submodule(name, ExportAttention(layer).eval())
-    target = MODELS / "ncnn" / cast(str, source.name).replace("safetensors", "ncnn")
+    target = MODELS / "ncnn" / source.name.replace("_safetensors", "")
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as temp:
         folder = Path(temp)
@@ -154,7 +154,7 @@ def convert(source):
 def main():
     torch.set_num_threads(4)
     torch.manual_seed(42)
-    sources = sorted({path.parent for path in (MODELS / "safetensors").glob("*/*.safetensors")})
+    sources = [path for path in MODELS.iterdir() if path.is_dir() and path.name.endswith("_safetensors")]
     if not sources:
         sys.exit("No models found in models/safetensors")
     failed = []

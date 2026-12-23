@@ -11,4 +11,6 @@ dependencies = [
     "torch>=2.16.0",
     "torchvision>=0.29.2",
     "transformers>=5.27.1",
+    "ncnn>=1.0.20261020",
+    "pnnx>=20261020",
 ]
