@@ -29,9 +29,6 @@ def load_library(path: str | Path) -> ct.CDLL:
     return library
 
 
-DLL = load_library(DLL_PATH)
-
-
 class _OcrPoint(ct.Structure):
     _fields_ = [("x", ct.c_int32), ("y", ct.c_int32)]
 
@@ -62,6 +59,9 @@ class _OcrResult(ct.Structure):
 
 class _OcrResultList(ct.Structure):
     _fields_ = [("count", ct.c_uint32), ("items", ct.POINTER(_OcrResult))]
+
+
+DLL = load_library(DLL_PATH)
 
 
 def _native_error(library: ct.CDLL, operation: str) -> RuntimeError:
@@ -105,21 +105,18 @@ def read_page(
     return lines
 
 
-def benchmark(images: list[OcrImage]) -> BenchmarkResult:
+def benchmark(images: list[OcrImage], max_side: int) -> BenchmarkResult:
     from time import perf_counter as clock
 
     det_model_dir = MODEL_PATH / "PP-OCRv6_medium_det"
     rec_model_dir = MODEL_PATH / "PP-OCRv6_medium_rec"
     start = clock()
     with ExitStack() as cleanup:
-        detector, recognizer = load_model(cleanup, det_model_dir, rec_model_dir)
+        detector, recognizer = load_model(cleanup, det_model_dir, rec_model_dir, max_side)
         load_modle_tick = clock()
         read_page_ticks = []
         read_page_ticks.append(clock())
         for image in images:
             read_page(cleanup, image, detector, recognizer)
             read_page_ticks.append(clock())
-    return {
-        "load_model": load_modle_tick - start,
-        "read_pages": [tick - read_page_ticks[index] for index, tick in enumerate(read_page_ticks[1:], 1)],
-    }
+    return {"load_model": load_modle_tick - start, "read_pages": [curr - prev for prev, curr in zip(read_page_ticks, read_page_ticks[1:])]}

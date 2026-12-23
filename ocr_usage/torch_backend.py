@@ -1,9 +1,11 @@
 if __package__:
-    from .backend import OcrImage, OcrResult, Token
+    from .backend import OcrImage, OcrResult, Token, BenchmarkResult
 else:
-    from backend import OcrImage, OcrResult, Token
+    from backend import OcrImage, OcrResult, Token, BenchmarkResult
 
+import ctypes as ct
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
@@ -19,7 +21,17 @@ _DET_STD = (0.229, 0.224, 0.225)
 _CTC_WHITESPACE = " \t\n\r\f\v"
 
 
-def image_view(image: OcrImage) -> np.ndarray:
+@dataclass(frozen=True)
+class TorchModels:
+    detector: torch.nn.Module
+    recognizer: torch.nn.Module
+    keys: list[str]
+    max_side: int
+    threshold: float
+    device: torch.device
+
+
+def ocr_image_to_ndarray(image: OcrImage) -> np.ndarray:
     width, height = image.width, image.height
     row_bytes = width * 3
     stride = image.stride or row_bytes
@@ -29,7 +41,8 @@ def image_view(image: OcrImage) -> np.ndarray:
         raise ValueError("Invalid or oversized BGR image stride")
 
     size = (height - 1) * stride + row_bytes
-    pixels = np.ctypeslib.as_array(image.data, shape=(size,))
+    pixels = ct.cast(image.data, ct.POINTER(ct.c_uint8 * size)).contents
+    pixels._image = image  # Keep owned image storage alive as long as the NumPy view.
     return np.ndarray((height, width, 3), dtype=np.uint8, buffer=pixels, strides=(stride, 3, 1))
 
 
@@ -119,48 +132,66 @@ def _decode_ctc(probabilities: torch.Tensor, keys: list[str]) -> tuple[Token, ..
     return tuple(tokens)
 
 
-@torch.inference_mode()
-def read_page(
-    image: OcrImage,
-    *,
+def load_model(
     det_model_dir: str | Path = MODEL_PATH / "PP-OCRv6_medium_det_safetensors",
     rec_model_dir: str | Path = MODEL_PATH / "PP-OCRv6_medium_rec_safetensors",
     max_side: int = 768,
     threshold: float = 0.45,
     device: str | torch.device = "cpu",
-) -> list[OcrResult]:
-    """识别整张 BGR8 图像，按检测顺序返回文字框。
-
-    调用期间须保持 image.data 指向的缓冲区有效。未检测到文字时返回空列表。
-    """
+) -> TorchModels:
+    """加载检测模型、识别模型和字典，供多张图片复用。"""
     if max_side <= 0 or not 0 <= threshold <= 1:
         raise ValueError("Expected max_side > 0 and threshold in [0, 1]")
-    page = _image_view(image)
+    device = torch.device(device)
     detector = AutoModelForObjectDetection.from_pretrained(det_model_dir, local_files_only=True, use_safetensors=True).to(device).eval()
     recognizer = AutoModelForTextRecognition.from_pretrained(rec_model_dir, local_files_only=True, use_safetensors=True).to(device).eval()
     config_path = Path(rec_model_dir) / "preprocessor_config.json"
     keys = json.loads(config_path.read_text(encoding="utf-8"))["character_list"]
     if not keys or keys[0] != "blank":
         raise ValueError("Expected CTC blank at index 0 in character_list")
+    return TorchModels(detector, recognizer, keys, max_side, threshold, device)
 
-    height, width = page.shape[:2]
-    ratio = min(max_side / max(height, width), 1)
+
+@torch.inference_mode()
+def read_page(
+    image: np.ndarray,
+    models: TorchModels,
+) -> list[OcrResult]:
+    """识别整张 BGR8 图像，按检测顺序返回文字框。
+
+    传入 models 时复用其模型和配置。其余参数用于本次加载模型。
+    """
+    height, width = image.shape[:2]
+    ratio = min(models.max_side / max(height, width), 1)
     det_width = max(int(width * ratio) // 32 * 32, 32)
     det_height = max(int(height * ratio) // 32 * 32, 32)
-    resized = cv2.resize(page, (det_width, det_height))
-    pixels = torch.from_numpy(resized).to(device, dtype=torch.float32).div_(255)
+    resized = cv2.resize(image, (det_width, det_height))
+    pixels = torch.from_numpy(resized).to(models.device, dtype=torch.float32).div_(255)
     pixels = (pixels - pixels.new_tensor(_DET_MEAN)) / pixels.new_tensor(_DET_STD)
-    prediction = detector(pixels.permute(2, 0, 1).unsqueeze(0)).last_hidden_state[0, 0]
+    prediction = models.detector(pixels.permute(2, 0, 1).unsqueeze(0)).last_hidden_state[0, 0]
     prediction = prediction.mul(255).clamp_(0, 255).to(torch.uint8).cpu().numpy()
 
     lines = []
-    for corners, score in _find_boxes(prediction, page.shape, threshold):
-        crop = _crop_line(page, corners)
+    for corners, score in _find_boxes(prediction, image.shape, models.threshold):
+        crop = _crop_line(image, corners)
         # The recognition network pools along the width after two stride-2 layers.
         rec_width = max(8, crop.shape[1] * 48 // crop.shape[0])
         resized = cv2.resize(crop, (rec_width, 48))
-        pixels = torch.from_numpy(resized).to(device, dtype=torch.float32).div_(127.5).sub_(1)
-        probabilities = recognizer(pixels.permute(2, 0, 1).unsqueeze(0)).last_hidden_state[0]
+        pixels = torch.from_numpy(resized).to(models.device, dtype=torch.float32).div_(127.5).sub_(1)
+        probabilities = models.recognizer(pixels.permute(2, 0, 1).unsqueeze(0)).last_hidden_state[0]
         points = tuple((int(x), int(y)) for x, y in corners)
-        lines.append(OcrResult(points, score, _decode_ctc(probabilities, keys)))
+        lines.append(OcrResult(points, score, _decode_ctc(probabilities, models.keys)))
     return lines
+
+
+def benchmark(images: list[np.ndarray], max_side: int) -> BenchmarkResult:
+    from time import perf_counter as clock
+
+    start = clock()
+    models = load_model(max_side=max_side)
+    load_modle_tick = clock()
+    read_page_ticks = [clock()]
+    for image in images:
+        read_page(image, models)
+        read_page_ticks.append(clock())
+    return {"load_model": load_modle_tick - start, "read_pages": [curr - prev for prev, curr in zip(read_page_ticks, read_page_ticks[1:])]}
