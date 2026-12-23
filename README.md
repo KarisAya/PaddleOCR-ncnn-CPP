@@ -144,7 +144,7 @@ cmake --install build/windows-x86_64 --prefix package --strip
 ```sh
 cmake --preset windows-x86_64 -DBUILD_TESTING=ON
 cmake --build --preset windows-x86_64
-ctest --test-dir build/windows-x86_64 --output-on-failure
+ctest --test-dir build/windows-x86_64 --verbose
 ```
 
 CTest 从仓库根目录读取 [tests/ocr.png](tests/ocr.png) 和 `ocr_usage/models/` 下的 `PP-OCRv6_medium_det`、`PP-OCRv6_medium_rec`。可在 `ctest` 命令后加 `-R read_page` 或 `-R read_lines` 单独运行一个用例。
