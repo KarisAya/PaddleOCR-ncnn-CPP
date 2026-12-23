@@ -9,10 +9,12 @@
 
 namespace OCR {
 
+bool ValidRect(const RectCorners& rect, cv::Size size);
+
 class DBNet {
 public:
     DBNet(const std::filesystem::path& model_dir, int max_side, float threshold);
-    std::vector<OcrBox> Det(const cv::Mat& image) const;
+    std::vector<DetResult> Det(const cv::Mat& image) const;
 
 private:
     Model model_;

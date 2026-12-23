@@ -113,7 +113,7 @@ cv::RotatedRect Unclip(const std::vector<cv::Point2f>& boxes) {
     return rrect;
 }
 
-std::vector<OcrBox> FindBoxes(const cv::Mat& pred, cv::Size image_size, float threshold) {
+std::vector<DetResult> FindBoxes(const cv::Mat& pred, cv::Size image_size, float threshold) {
     constexpr float bitmap_threshold = 0.2f;
     constexpr std::size_t max_candidates = 1000;
     constexpr int min_size = 3;
@@ -124,7 +124,7 @@ std::vector<OcrBox> FindBoxes(const cv::Mat& pred, cv::Size image_size, float th
     cv::findContours(bitmap, contours, cv::RETR_LIST, cv::CHAIN_APPROX_SIMPLE);
     const auto num_contours = std::min(contours.size(), max_candidates);
 
-    std::vector<OcrBox> text_boxes;
+    std::vector<DetResult> text_boxes;
     for(size_t i = 0; i < num_contours; ++i) {
         if(contours[i].size() <= 2) continue;
 
@@ -144,14 +144,15 @@ std::vector<OcrBox> FindBoxes(const cv::Mat& pred, cv::Size image_size, float th
         min_boxes = GetMinBoxes(unclip_rect, long_side);
         if(long_side < min_size + 2) continue;
 
-        OcrBox box{};
+        DetResult box{};
         box.score = box_score;
         for(size_t j = 0; j < 4; ++j) {
             const int x = std::clamp(static_cast<int>(min_boxes[j].x / ratio_cols), 0, image_size.width - 1);
             const int y = std::clamp(static_cast<int>(min_boxes[j].y / ratio_rows), 0, image_size.height - 1);
-            box.points[j] = {x, y};
+            box.corners.points[j] = {x, y};
         }
-        text_boxes.push_back(box);
+        // Clipping at image edges can collapse adjacent corners.
+        if (ValidRect(box.corners, image_size)) text_boxes.push_back(box);
     }
     std::reverse(text_boxes.begin(), text_boxes.end());
 
@@ -160,10 +161,27 @@ std::vector<OcrBox> FindBoxes(const cv::Mat& pred, cv::Size image_size, float th
 
 }  // namespace
 
+bool ValidRect(const RectCorners& rect, cv::Size size) {
+    const auto& p = rect.points;
+    for (const auto& point : p) {
+        if (point.x < 0 || point.x >= size.width || point.y < 0 || point.y >= size.height) return false;
+    }
+    // Every turn must be clockwise in image coordinates, including at the closing edge.
+    for (int i = 0; i < 4; ++i) {
+        const auto& a = p[i];
+        const auto& b = p[(i + 1) % 4];
+        const auto& c = p[(i + 2) % 4];
+        const int64_t dx = b.x - a.x;
+        const int64_t dy = b.y - a.y;
+        if (dx * (c.y - b.y) <= dy * (c.x - b.x)) return false;
+    }
+    return true;
+}
+
 DBNet::DBNet(const std::filesystem::path& model_dir, int max_side, float threshold)
     : model_(model_dir, 8), max_side_(max_side), threshold_(threshold) {}
 
-std::vector<OcrBox> DBNet::Det(const cv::Mat& image) const {
+std::vector<DetResult> DBNet::Det(const cv::Mat& image) const {
     constexpr int stride = 32;
     constexpr float mean[] = {0.485f * 255.0f, 0.456f * 255.0f, 0.406f * 255.0f};
     constexpr float norm[] = {1.0f / 0.229f / 255.0f, 1.0f / 0.224f / 255.0f, 1.0f / 0.225f / 255.0f};

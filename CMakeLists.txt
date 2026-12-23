@@ -29,14 +29,19 @@ target_link_libraries(ppocr_ncnn PRIVATE
 )
 
 # Export the C API without exposing symbols from the static dependencies.
+set(api_symbols ocr_* destroy_model det_predict rec_predict crop_rects
+    free_det_results free_images free_tokens free_ocr_results)
 if(MINGW)
     set_target_properties(ppocr_ncnn PROPERTIES PREFIX "")
     target_link_options(ppocr_ncnn PRIVATE -static)
 elseif(APPLE)
-    target_link_options(ppocr_ncnn PRIVATE "LINKER:-exported_symbol,_ocr_*")
+    foreach(symbol IN LISTS api_symbols)
+        target_link_options(ppocr_ncnn PRIVATE "LINKER:-exported_symbol,_${symbol}")
+    endforeach()
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(export_map "${CMAKE_CURRENT_BINARY_DIR}/ppocr_ncnn.map")
-    file(CONFIGURE OUTPUT "${export_map}" CONTENT "{ global: ocr_*; local: *; };\n")
+    list(JOIN api_symbols "; " exports)
+    file(CONFIGURE OUTPUT "${export_map}" CONTENT "{ global: ${exports}; local: *; };\n")
     target_link_options(ppocr_ncnn PRIVATE "LINKER:--version-script=${export_map}")
     set_property(TARGET ppocr_ncnn APPEND PROPERTY LINK_DEPENDS "${export_map}")
 endif()

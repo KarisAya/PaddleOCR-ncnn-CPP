@@ -13,6 +13,7 @@ namespace OCR {
 class CRNNNet {
 public:
     explicit CRNNNet(const std::filesystem::path& model_dir);
+    TextLine Rec(const cv::Mat& image) const;
     std::vector<TextLine> Rec(const std::vector<cv::Mat>& images) const;
 
 private:
@@ -22,8 +23,6 @@ private:
     static inline const int target_h_ = 48;
     static inline const float mean_values_[3]{127.5f, 127.5f, 127.5f};
     static inline const float norm_values_[3]{1.0f / 127.5f, 1.0f / 127.5f, 1.0f / 127.5f};
-
-    TextLine Rec(const cv::Mat& image) const;
 };
 
 }  // namespace OCR

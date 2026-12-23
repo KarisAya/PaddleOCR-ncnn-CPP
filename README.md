@@ -36,9 +36,86 @@ models/
     └── ppocr_keys.txt
 ```
 
-C/C++ 调用方将 [src/ocr.h](src/ocr.h) 复制到应用的头文件目录即可。头文件只依赖标准库。Python 调用示例见 [ocr_usage](ocr_usage/README.md)。
+C/C++ 调用方将 [src/ocr.h](src/ocr.h) 复制到应用的头文件目录即可。头文件只依赖标准库。
 
 ## 动态库接口
+
+调用方负责读图和格式转换。`OcrImage` 从上往下存放 BGR8 像素，`stride` 为相邻两行的字节间距，紧密排列时可填 `0`。输入缓冲区只需在本次调用期间有效。模型路径使用以 `\0` 结尾的 UTF-8 字符串。
+
+模型可以重复使用。每次调用返回独立的只读列表，用 `count` 和 `items[i]` 访问。即使再次预测或销毁模型，已返回的结果也仍然有效。空列表的 `count` 为 `0`，`items` 为 `NULL`。返回 `NULL` 表示失败，可在当前线程下一次创建、预测或裁剪前调用 `ocr_last_error()` 读取原因。
+
+| 函数 | 输入 | 返回值 | 释放函数 |
+| --- | --- | --- | --- |
+| `ocr_predict` | 检测模型、识别模型、原图 | 每个文字框的四角、检测分数和字符列表 | `free_ocr_results` |
+| `det_predict` | 检测模型、原图 | 文字框四角和检测分数 | `free_det_results` |
+| `crop_rects` | 四角数组、数量、原图 | 按输入顺序透视校正的行图 | `free_images` |
+| `rec_predict` | 识别模型、裁好的单行文字图 | 字符列表 | `free_tokens` |
+
+只释放每次调用返回的顶层列表。`OcrResult.tokens` 和字符字符串随整图结果一起释放，裁剪图的像素随图像列表一起释放。`Token.character` 是一个 UTF-8 字典项，可能包含多个字符。`offset` 表示该项在行图中的水平中心位置，归一化到 `[0, 1]`。`Token.score` 是识别分数，`OcrResult.score` 是检测分数。
+
+### 整图识别（C）
+
+将调用方准备好的图像传给 `read_page`。处理多张图片时，可将创建和销毁模型的代码移到循环外。
+
+```c
+#include "ocr.h"
+#include <stdio.h>
+
+static void print_line(TokenList tokens) {
+    for (uint32_t i = 0; i < tokens.count; ++i)
+        fputs(tokens.items[i].character, stdout);
+    putchar('\n');
+}
+
+int read_page(const OcrImage* image) {
+    OcrModel* det = ocr_create_detector("models/det", 768, 0.45f);
+    if (!det) return -1;
+    OcrModel* rec = ocr_create_recognizer("models/rec");
+    const OcrResultList* lines = rec ? ocr_predict(det, rec, image) : NULL;
+    destroy_model(det);
+    destroy_model(rec);
+    if (!lines) return -1;
+
+    for (uint32_t i = 0; i < lines->count; ++i)
+        print_line(lines->items[i].tokens);
+    free_ocr_results(lines);
+    return 0;
+}
+```
+
+### 分步识别（C++）
+
+需要筛选或重排检测框时，先提取 `corners` 形成连续数组。`points[0..3]` 依次是左上、右上、右下、左下四个像素坐标。`crop_rects` 要求四点位于图内并构成凸四边形。已有单行文字图时，直接调用 `rec_predict` 即可。
+
+```cpp
+#include "ocr.h"
+#include <iostream>
+#include <memory>
+#include <vector>
+
+bool read_lines(const OcrModel* det, const OcrModel* rec, const OcrImage* page) {
+    std::unique_ptr<const DetResultList, decltype(&free_det_results)> boxes(
+        det_predict(det, page), free_det_results);
+    if (!boxes) return false;
+
+    std::vector<RectCorners> rects;
+    for (uint32_t i = 0; i < boxes->count; ++i)
+        rects.push_back(boxes->items[i].corners);
+    std::unique_ptr<const OcrImageList, decltype(&free_images)> crops(
+        crop_rects(rects.data(), static_cast<uint32_t>(rects.size()), page), free_images);
+    if (!crops) return false;
+
+    for (uint32_t i = 0; i < crops->count; ++i) {
+        std::unique_ptr<const TokenList, decltype(&free_tokens)> line(
+            rec_predict(rec, &crops->items[i]), free_tokens);
+        if (!line) return false;
+        for (uint32_t j = 0; j < line->count; ++j)
+            std::cout << line->items[j].character;
+        std::cout << '\n';
+    }
+    return true;
+}
+```
 
 # OCR Benchmark 报告
 

@@ -1,67 +1,24 @@
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <limits>
+#include <opencv2/imgproc.hpp>
 #include <stdexcept>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include "crnn_net.h"
 #include "db_net.h"
 #include "ocr.h"
 
-struct OcrEngine {
-    virtual ~OcrEngine() = default;
-    virtual void predict(const std::vector<cv::Mat>& images) = 0;
-    OcrResult result{};
+struct OcrModel {
+    using Network = std::variant<OCR::DBNet, OCR::CRNNNet>;
+    Network network;
 };
 
 namespace {
-
-class Detector final : public OcrEngine {
-   public:
-    Detector(const std::filesystem::path& model_dir, int max_side, float threshold) : model_(model_dir, max_side, threshold) {
-        result.kind = OCR_DETECTION;
-    }
-
-    void predict(const std::vector<cv::Mat>& images) override {
-        boxes_.resize(images.size());
-        detections_.resize(images.size());
-        for(size_t i = 0; i < images.size(); ++i) {
-            auto& boxes = boxes_[i];
-            boxes = model_.Det(images[i]);
-            detections_[i] = {static_cast<uint32_t>(boxes.size()), boxes.empty() ? nullptr : boxes.data()};
-        }
-        result.detections = detections_.empty() ? nullptr : detections_.data();
-    }
-
-   private:
-    OCR::DBNet model_;
-    std::vector<std::vector<OcrBox>> boxes_;
-    std::vector<OcrDetection> detections_;
-};
-
-class Recognizer final : public OcrEngine {
-   public:
-    explicit Recognizer(const std::filesystem::path& model_dir) : model_(model_dir) {
-        result.kind = OCR_RECOGNITION;
-    }
-
-    void predict(const std::vector<cv::Mat>& images) override {
-        storage_ = model_.Rec(images);
-        // Take views only after all strings and token vectors have reached their final locations.
-        lines_.resize(storage_.size());
-        for(size_t i = 0; i < storage_.size(); ++i) {
-            const auto& line = storage_[i];
-            lines_[i] = {line.text.c_str(), line.score, static_cast<uint32_t>(line.tokens.size()),
-                         line.tokens.empty() ? nullptr : line.tokens.data()};
-        }
-        result.lines = lines_.empty() ? nullptr : lines_.data();
-    }
-
-   private:
-    OCR::CRNNNet model_;
-    std::vector<OCR::TextLine> storage_;
-    std::vector<OcrLine> lines_;
-};
 
 thread_local char last_error[512]{};
 
@@ -81,46 +38,154 @@ std::filesystem::path model_directory(const char* path) {
     return std::filesystem::u8path(path);
 }
 
-cv::Mat image_view(const OcrImage& image) {
-    constexpr auto limit = std::numeric_limits<int32_t>::max();
-    if(!image.data || image.width <= 0 || image.height <= 0 || image.width > limit / 3)
-        throw std::invalid_argument("Invalid BGR image");
-    const int row_bytes = image.width * 3;
-    const int stride = image.stride ? image.stride : row_bytes;
-    if(stride < row_bytes || image.height > limit / stride) throw std::invalid_argument("Invalid or oversized BGR image stride");
-    // OpenCV's external-buffer constructor takes void*. Both models only read the input.
-    return cv::Mat(image.height, image.width, CV_8UC3, const_cast<uint8_t*>(image.data), stride);
+template <typename Net>
+const Net& network(const OcrModel* model) {
+    if(!model) throw std::invalid_argument("Missing OCR model");
+    const auto* net = std::get_if<Net>(&model->network);
+    if(!net) throw std::invalid_argument("Incorrect OCR model type");
+    return *net;
 }
+
+cv::Mat image_view(const OcrImage* image) {
+    constexpr auto limit = std::numeric_limits<int32_t>::max();
+    if(!image || !image->data || image->width <= 0 || image->height <= 0 || image->width > limit / 3)
+        throw std::invalid_argument("Invalid BGR image");
+    const int row_bytes = image->width * 3;
+    const int stride = image->stride ? image->stride : row_bytes;
+    if(stride < row_bytes || image->height > limit / stride) throw std::invalid_argument("Invalid or oversized BGR image stride");
+    // OpenCV requires void* for external buffers. All operations read the input only.
+    return cv::Mat(image->height, image->width, CV_8UC3, const_cast<uint8_t*>(image->data), stride);
+}
+
+cv::Mat crop(const cv::Mat& page, const RectCorners& rect) {
+    if(!OCR::ValidRect(rect, page.size())) throw std::invalid_argument("Invalid text quadrilateral");
+    cv::Point2f p[4];
+    for(int i = 0; i < 4; ++i) p[i] = cv::Point2f(static_cast<float>(rect.points[i].x), static_cast<float>(rect.points[i].y));
+
+    // Include both endpoint pixels. A full-image rectangle retains the original size.
+    const int width = cvRound(std::max(cv::norm(p[1] - p[0]), cv::norm(p[2] - p[3]))) + 1;
+    const int height = cvRound(std::max(cv::norm(p[3] - p[0]), cv::norm(p[2] - p[1]))) + 1;
+    if(width < 2 || height < 2 || width > std::numeric_limits<int32_t>::max() / 3 / height)
+        throw std::invalid_argument("Invalid text crop size");
+    const float right = static_cast<float>(width - 1);
+    const float bottom = static_cast<float>(height - 1);
+    const cv::Point2f dst[] = {{0, 0}, {right, 0}, {right, bottom}, {0, bottom}};
+    cv::Mat result;
+    cv::warpPerspective(page, result, cv::getPerspectiveTransform(p, dst), cv::Size(width, height), cv::INTER_LINEAR,
+                        cv::BORDER_REPLICATE);
+    return result;
+}
+
+// The public C list is a view into its private C++ owner. Size storage once,
+// before taking any pointers. Each matching free function deletes the owner.
+template <typename List, typename Item>
+struct OwnedList : List {
+    std::vector<Item> entries;
+
+    explicit OwnedList(std::vector<Item> values) : entries(std::move(values)) {
+        this->count = static_cast<uint32_t>(entries.size());
+        this->items = entries.empty() ? nullptr : entries.data();
+    }
+    explicit OwnedList(std::size_t count) : OwnedList(std::vector<Item>(count)) {}
+};
+
+using Detections = OwnedList<DetResultList, DetResult>;
+
+struct Crops final : OwnedList<OcrImageList, OcrImage> {
+    std::vector<cv::Mat> images;
+
+    Crops(const cv::Mat& page, const RectCorners* rects, uint32_t count) : OwnedList(count), images(count) {
+        for(uint32_t i = 0; i < count; ++i) {
+            auto& image = images[i];
+            image = crop(page, rects[i]);
+            entries[i] = {image.data, image.cols, image.rows, static_cast<int32_t>(image.step[0])};
+        }
+    }
+};
+
+struct Tokens final : OwnedList<TokenList, Token> {
+    OCR::TextLine labels;
+
+    explicit Tokens(OCR::TextLine line) : OwnedList(line.size()), labels(std::move(line)) {
+        for(std::size_t i = 0; i < labels.size(); ++i) {
+            const auto& label = labels[i];
+            entries[i] = {label.character.c_str(), label.offset, label.score};
+        }
+    }
+};
+
+struct Results final : OwnedList<OcrResultList, OcrResult> {
+    std::vector<Tokens> tokens;
+
+    Results(const std::vector<DetResult>& boxes, std::vector<OCR::TextLine> lines) : OwnedList(boxes.size()) {
+        tokens.reserve(lines.size());
+        for(std::size_t i = 0; i < boxes.size(); ++i) {
+            tokens.emplace_back(std::move(lines[i]));
+            entries[i] = {boxes[i].corners, boxes[i].score, tokens.back()};
+        }
+    }
+};
 
 }  // namespace
 
-OcrEngine* ocr_create_detector(const char* model_dir, int32_t max_side, float threshold) {
+OcrModel* ocr_create_detector(const char* model_dir, int32_t max_side, float threshold) {
     return guarded([&] {
         if(max_side <= 0 || !(threshold >= 0 && threshold <= 1))
             throw std::invalid_argument("Expected max_side > 0 and threshold in [0, 1]");
-        return new Detector(model_directory(model_dir), max_side, threshold);
+        return new OcrModel{OcrModel::Network{std::in_place_type<OCR::DBNet>, model_directory(model_dir), max_side, threshold}};
     });
 }
 
-OcrEngine* ocr_create_recognizer(const char* model_dir) {
-    return guarded([&] { return new Recognizer(model_directory(model_dir)); });
+OcrModel* ocr_create_recognizer(const char* model_dir) {
+    return guarded([&] { return new OcrModel{OcrModel::Network{std::in_place_type<OCR::CRNNNet>, model_directory(model_dir)}}; });
 }
 
-const OcrResult* ocr_predict(OcrEngine* engine, const OcrImage* images, int32_t count) {
+void destroy_model(OcrModel* model) {
+    delete model;
+}
+
+const DetResultList* det_predict(const OcrModel* detector, const OcrImage* image) {
+    return guarded([&] { return new Detections(network<OCR::DBNet>(detector).Det(image_view(image))); });
+}
+
+void free_det_results(const DetResultList* results) {
+    delete static_cast<const Detections*>(results);
+}
+
+const OcrImageList* crop_rects(const RectCorners* rects, uint32_t count, const OcrImage* image) {
     return guarded([&] {
-        if(!engine) throw std::invalid_argument("Missing OCR engine");
-        if(count < 0 || (count && !images)) throw std::invalid_argument("Invalid image batch");
-        std::vector<cv::Mat> views;
-        views.reserve(count);
-        for(int32_t i = 0; i < count; ++i) views.push_back(image_view(images[i]));
-        engine->predict(views);
-        engine->result.count = static_cast<uint32_t>(count);
-        return &engine->result;
+        if(count && !rects) throw std::invalid_argument("Missing text quadrilaterals");
+        return new Crops(image_view(image), rects, count);
     });
 }
 
-void ocr_destroy(OcrEngine* engine) {
-    delete engine;
+void free_images(const OcrImageList* images) {
+    delete static_cast<const Crops*>(images);
+}
+
+const TokenList* rec_predict(const OcrModel* recognizer, const OcrImage* image) {
+    return guarded([&] { return new Tokens(network<OCR::CRNNNet>(recognizer).Rec(image_view(image))); });
+}
+
+void free_tokens(const TokenList* tokens) {
+    delete static_cast<const Tokens*>(tokens);
+}
+
+const OcrResultList* ocr_predict(const OcrModel* detector, const OcrModel* recognizer, const OcrImage* image) {
+    return guarded([&] {
+        const auto& det = network<OCR::DBNet>(detector);
+        const auto& rec = network<OCR::CRNNNet>(recognizer);
+        const auto page = image_view(image);
+        const auto boxes = det.Det(page);
+        std::vector<cv::Mat> crops;
+        crops.reserve(boxes.size());
+        for(const auto& box : boxes) crops.push_back(crop(page, box.corners));
+        return new Results(boxes, rec.Rec(crops));
+    });
+}
+
+void free_ocr_results(const OcrResultList* results) {
+    delete static_cast<const Results*>(results);
 }
 
 const char* ocr_last_error() {

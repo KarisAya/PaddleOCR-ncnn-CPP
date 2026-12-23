@@ -25,24 +25,18 @@ int main() {
     };
 
     auto line = decode({1, 2, 2, 0, 2, 1, 3, 3, 3, 1});
-    check(line.text == "图图 OCR" && line.tokens.size() == 4, "CTC collapse or trim");
-    check(close(line.score, 0.5166666667), "line score includes trimmed spaces");
-    const auto& t = line.tokens;
-    check(t[0].offset == 0 && t[0].length == 3 && close(t[0].score, .2) && close(t[0].center, .2), "first run");
-    check(t[1].offset == 3 && t[1].length == 3 && close(t[1].center, .45), "blank-separated repeat");
-    check(t[2].offset == 6 && t[2].length == 1 && close(t[2].center, .55), "internal space");
-    check(t[3].offset == 7 && t[3].length == 3 && close(t[3].center, .75), "multi-character label");
+    check(line.size() == 4, "CTC collapse or trim");
+    check(line[0].character == "图" && close(line[0].score, .2) && close(line[0].offset, .2), "first run");
+    check(line[1].character == "图" && close(line[1].offset, .45), "blank-separated repeat");
+    check(line[2].character == " " && close(line[2].offset, .55), "internal space");
+    check(line[3].character == "OCR" && close(line[3].offset, .75), "multi-character label");
 
     auto edges = decode({4, 5, 5});
-    check(edges.text == "片R" && edges.tokens.size() == 2, "partial whitespace trim");
-    check(edges.tokens[0].length == 3 && edges.tokens[1].offset == 3 && edges.tokens[1].length == 1,
-          "trimmed UTF-8 spans");
-    check(close(edges.tokens[1].center, 2. / 3), "last run");
+    check(edges.size() == 2 && edges[0].character == "片" && edges[1].character == "R", "partial whitespace trim");
+    check(close(edges[1].offset, 2. / 3), "last run");
     auto single = decode({2, 2, 2});
-    check(single.tokens.size() == 1 && close(single.tokens.front().center, .5), "single run");
-    auto spaces = decode({1, 0, 1});
-    check(spaces.text.empty() && spaces.tokens.empty() && close(spaces.score, .2), "only spaces");
-    auto empty = decode({0, 0});
-    check(empty.text.empty() && empty.tokens.empty() && empty.score == 0, "only blanks");
+    check(single.size() == 1 && close(single.front().offset, .5), "single run");
+    check(decode({1, 0, 1}).empty(), "only spaces");
+    check(decode({0, 0}).empty(), "only blanks");
     std::cout << "CTC checks passed\n";
 }
