@@ -18,7 +18,7 @@ namespace {
 
 class Detector final : public OcrEngine {
    public:
-    explicit Detector(const OCR::DetConfig& config) : model_(config) {
+    Detector(const std::filesystem::path& model_dir, int max_side, float threshold) : model_(model_dir, max_side, threshold) {
         result.kind = OCR_DETECTION;
     }
 
@@ -41,7 +41,7 @@ class Detector final : public OcrEngine {
 
 class Recognizer final : public OcrEngine {
    public:
-    explicit Recognizer(const OCR::RecConfig& config) : model_(config) {
+    explicit Recognizer(const std::filesystem::path& model_dir) : model_(model_dir) {
         result.kind = OCR_RECOGNITION;
     }
 
@@ -78,7 +78,7 @@ auto guarded(F call) noexcept -> decltype(call()) {
 
 std::filesystem::path model_directory(const char* path) {
     if(!path || !*path) throw std::invalid_argument("Missing model directory");
-    return OCR::Utf8Path(path);
+    return std::filesystem::u8path(path);
 }
 
 cv::Mat image_view(const OcrImage& image) {
@@ -98,27 +98,12 @@ OcrEngine* ocr_create_detector(const char* model_dir, int32_t max_side, float th
     return guarded([&] {
         if(max_side <= 0 || !(threshold >= 0 && threshold <= 1))
             throw std::invalid_argument("Expected max_side > 0 and threshold in [0, 1]");
-        OCR::DetConfig config;
-        config.model_path = model_directory(model_dir) / "model";
-        config.infer_threads = 8;
-        config.padding = 0;
-        config.max_side_len = max_side;
-        config.box_thres = threshold;
-        config.bitmap_thres = 0.2f;
-        config.unclip_ratio = 1.4f;
-        return new Detector(config);
+        return new Detector(model_directory(model_dir), max_side, threshold);
     });
 }
 
 OcrEngine* ocr_create_recognizer(const char* model_dir) {
-    return guarded([&] {
-        const auto dir = model_directory(model_dir);
-        OCR::RecConfig config;
-        config.model_path = dir / "model";
-        config.keys_path = dir / "ppocr_keys.txt";
-        config.reco_threads = 8;
-        return new Recognizer(config);
-    });
+    return guarded([&] { return new Recognizer(model_directory(model_dir)); });
 }
 
 const OcrResult* ocr_predict(OcrEngine* engine, const OcrImage* images, int32_t count) {

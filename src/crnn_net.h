@@ -1,25 +1,21 @@
 #ifndef CRNN_NET_H_
 #define CRNN_NET_H_
 
-#include "config.h"
 #include "ctc_decode.h"
 #include "model.h"
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
-namespace OCR
-{
+namespace OCR {
 
-class CRNNNet
-{
+class CRNNNet {
 public:
-    explicit CRNNNet(const RecConfig &config);
-
-    std::vector<TextLine> Rec(const std::vector<cv::Mat> &text_images) const;
+    explicit CRNNNet(const std::filesystem::path& model_dir);
+    std::vector<TextLine> Rec(const std::vector<cv::Mat>& images) const;
 
 private:
-    int reco_threads_;
     std::vector<std::string> keys_;
     Model model_;
 
@@ -27,9 +23,9 @@ private:
     static inline const float mean_values_[3]{127.5f, 127.5f, 127.5f};
     static inline const float norm_values_[3]{1.0f / 127.5f, 1.0f / 127.5f, 1.0f / 127.5f};
 
-    TextLine Rec(const cv::Mat &text_image) const;
+    TextLine Rec(const cv::Mat& image) const;
 };
 
-}   // namespace OCR
+}  // namespace OCR
 
-#endif  // CRNN_NET_H_
+#endif

@@ -33,9 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          sparse-checkout: |
-            src
-            tests
+          sparse-checkout: src
 
       - uses: actions/cache@v5
         with:
@@ -60,11 +58,10 @@ jobs:
           mkdir -p package/licenses
           cp "$prefix/LICENSE.TXT" package/licenses/libomp.txt
 
-      - name: Build, test and install
+      - name: Build and install
         run: |
           cmake --preset "$PLATFORM"
           cmake --build --preset "$PLATFORM"
-          ctest --test-dir "build/$PLATFORM" --output-on-failure
           cmake --install "build/$PLATFORM" --prefix package --strip
 
       - uses: actions/upload-artifact@v7

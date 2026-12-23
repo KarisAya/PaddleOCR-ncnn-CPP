@@ -5,25 +5,15 @@
 
 namespace OCR {
 
-std::filesystem::path Utf8Path(std::string_view path) {
-#ifdef __cpp_char8_t
-    return std::u8string(path.begin(), path.end());
-#else
-    return std::filesystem::u8path(path.begin(), path.end());
-#endif
-}
-
-Model::Model(const std::filesystem::path& stem, int threads, bool fp16) {
+Model::Model(const std::filesystem::path& model_dir, int threads) {
     net_.opt.num_threads = threads;
-    net_.opt.use_fp16_packed = fp16;
-    net_.opt.use_fp16_storage = fp16;
-    net_.opt.use_fp16_arithmetic = fp16;
+    net_.opt.use_fp16_packed = false;
+    net_.opt.use_fp16_storage = false;
+    net_.opt.use_fp16_arithmetic = false;
 
     // path::c_str() selects ncnn's wide filename overloads on Windows.
-    auto param = stem;
-    auto weights = stem;
-    param += ".param";
-    weights += ".bin";
+    const auto param = model_dir / "model.param";
+    const auto weights = model_dir / "model.bin";
     if (net_.load_param(param.c_str()) != 0) throw std::runtime_error("Cannot load model.param");
     if (net_.load_model(weights.c_str()) != 0) throw std::runtime_error("Cannot load model.bin");
 }

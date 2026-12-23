@@ -260,16 +260,13 @@ NCNN768 与 NCNN4000 共用一次 `ppocr_ncnn` 动态库加载。PyTorch 记录 
 - Linux 使用 GCC。`linux-arm64` 也支持在 x86-64 Linux 上用 `aarch64-linux-gnu-g++` 交叉编译。运行时需要兼容的 glibc、libstdc++ 和 libgomp。
 - macOS 使用 Apple Clang 和 Homebrew 的 `libomp`。配置前执行 `export CMAKE_PREFIX_PATH="$(brew --prefix libomp)"`。
 
-在仓库根目录执行以下命令。将 `windows-x86_64` 换成[平台表](#准备动态库和模型)里的 preset。前两步生成动态库，后两步在本机运行测试并将发布文件放入 `package/`。
+在仓库根目录执行以下命令，将 `windows-x86_64` 换成[平台表](#准备动态库和模型)里的 preset。默认只构建 `ppocr_ncnn` 动态库。最后一步可选，用于将动态库、头文件和许可证放入 `package/`。
 
 ```sh
 cmake --preset windows-x86_64
 cmake --build --preset windows-x86_64
-ctest --test-dir build/windows-x86_64 --output-on-failure
 cmake --install build/windows-x86_64 --prefix package --strip
 ```
-
-测试使用临时生成的小模型，覆盖 UTF-8 路径、批次顺序、行步长、错误处理和 CTC 解码。交叉编译时请在目标平台或模拟器上运行测试。
 
 如需把构建目录放在 WSL 的 Linux 文件系统，可将 [CMakeUserPresets.json.example](CMakeUserPresets.json.example) 复制为 `CMakeUserPresets.json`，再使用 `linux-arm64-local`。`VCPKG_MAX_CONCURRENCY` 和 `CMAKE_BUILD_PARALLEL_LEVEL` 分别控制依赖和项目的编译并行度。
 

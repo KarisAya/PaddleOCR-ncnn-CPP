@@ -22,14 +22,13 @@ static std::vector<std::string> LoadKeys(const std::filesystem::path& path) {
     return keys;
 }
 
-CRNNNet::CRNNNet(const RecConfig& config)
-    : reco_threads_(config.reco_threads), keys_(LoadKeys(config.keys_path)),
-      model_(config.model_path, config.infer_threads, config.is_fp16) {}
+CRNNNet::CRNNNet(const std::filesystem::path& model_dir)
+    : keys_(LoadKeys(model_dir / "ppocr_keys.txt")), model_(model_dir, 1) {}
 
 std::vector<TextLine> CRNNNet::Rec(const std::vector<cv::Mat>& images) const {
     if (images.empty()) return {};
     const int count = static_cast<int>(images.size());
-    const int threads = std::min(count, reco_threads_);
+    const int threads = std::min(count, 8);
     std::vector<TextLine> lines(count);
     std::exception_ptr failure;
     #pragma omp parallel for num_threads(threads) schedule(dynamic)

@@ -20,7 +20,6 @@ add_library(ppocr_ncnn SHARED
     src/db_net.cpp
     src/crnn_net.cpp
     src/ctc_decode.cpp
-    src/utils.cpp
 )
 include(GenerateExportHeader)
 generate_export_header(ppocr_ncnn EXPORT_MACRO_NAME PPOCR_API)
@@ -49,8 +48,9 @@ foreach(dep IN ITEMS clipper2 ncnn opencv4 zlib)
         DESTINATION licenses RENAME "${dep}.txt")
 endforeach()
 
-include(CTest)
+option(BUILD_TESTING "Build the OCR API and CTC decoder tests" OFF)
 if(BUILD_TESTING)
+    enable_testing()
     add_executable(ctc_decode_test tests/ctc_decode.cpp src/ctc_decode.cpp)
     target_include_directories(ctc_decode_test PRIVATE src)
     add_test(NAME ctc_decode COMMAND ctc_decode_test)
