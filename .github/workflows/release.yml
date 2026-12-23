@@ -61,7 +61,9 @@ jobs:
         shell: msys2 {0}
         run: |
           export PATH="/ucrt64/bin:/c/Windows/System32:$PATH"
-          MSYS2_ARG_CONV_EXCL='*' cmd.exe /d /c build-windows-x86_64.cmd
+          export CMAKE_BUILD_PARALLEL_LEVEL="$(nproc)"
+          cmake --preset "$PLATFORM"
+          cmake --build --preset "$PLATFORM"
 
       - name: Set up Linux build tools
         if: runner.os == 'Linux'
@@ -77,7 +79,10 @@ jobs:
       - name: Build for Linux
         if: runner.os == 'Linux'
         shell: bash
-        run: bash "build-$PLATFORM.sh"
+        run: |
+          export CMAKE_BUILD_PARALLEL_LEVEL="$(nproc)"
+          cmake --preset "$PLATFORM"
+          cmake --build --preset "$PLATFORM"
 
       - name: Package the library
         shell: pwsh

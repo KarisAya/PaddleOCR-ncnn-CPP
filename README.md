@@ -253,67 +253,48 @@ NCNN768 与 NCNN4000 共用一次 `ppocr_ncnn.dll` 加载。PyTorch 记录 `impo
 
 ## 准备依赖
 
-安装 CMake 3.20 或更新版本、Ninja 和目标所需的 GCC 工具链。从下列发布页下载源码压缩包，按指定文件名放入仓库的 `deps/` 目录。构建脚本会解压源码，构建静态版 ncnn 和 OpenCV，并将它们链接进 OCR 动态库。
+安装 CMake 3.21 或更新版本、Ninja 和目标所需的 GCC 工具链。从下列发布页下载源码压缩包，按指定文件名放入仓库的 `deps/` 目录。CMake 会解压源码、构建静态依赖并链接 OCR 动态库。
 
 | 依赖                                                                                | 压缩包路径                           |
 | ----------------------------------------------------------------------------------- | ------------------------------------ |
 | [ncnn 20261020](https://github.com/Tencent/ncnn/releases#release-20261020) 完整源码 | `deps/ncnn-20261020-full-source.zip` |
 | [OpenCV 5.1.0](https://github.com/opencv/opencv/releases/tag/5.1.0) 源码            | `deps/opencv-5.1.0.zip`              |
 
-## Windows x86-64
+## 选择平台并编译
 
-将 x86-64 MinGW-w64 的 `gcc`、`g++`，以及 `cmake`、`ninja` 和 `tar` 加入 `PATH`。在仓库根目录运行以下命令。
+| Preset | 工具链 | 产物 |
+| --- | --- | --- |
+| `windows-x86_64` | Windows 上的 x86-64 MinGW-w64 GCC（如 MSYS2 UCRT64） | `build/windows-x86_64/ppocr_ncnn.dll` |
+| `linux-x86_64` | x86-64 Linux 上的原生 GCC | `build/linux-x86_64/libocr.so` |
+| `linux-arm64` | arm64 Linux 上的原生 GCC，或 x86-64 Linux 上的 `aarch64-linux-gnu-g++` | `build/linux-arm64/libocr.so` |
 
-```cmd
-.\build-windows-x86_64.cmd
+将工具链和 Ninja 加入 `PATH`，在仓库根目录运行。以下以 Windows 为例，Linux 将两处 preset 名替换为表中对应名称。
+
+```sh
+cmake --preset windows-x86_64
+cmake --build --preset windows-x86_64
 ```
 
-产物为 `build/windows-x86_64/ppocr_ncnn.dll`，编译数据库为 `build/windows-x86_64/ocr/compile_commands.json`。脚本自动安装 ncnn，并从 OpenCV 的构建目录获取 CMake 配置。
+在 Ubuntu 上，使用 `sudo apt-get install cmake ninja-build g++` 安装原生构建工具。交叉编译 arm64 时，再安装 `g++-aarch64-linux-gnu`。
 
-## Linux x86-64
+## 本机配置
 
-在 x86-64 Linux 主机上使用 GCC 原生编译。以 Ubuntu 24.04 为例，在仓库根目录运行以下命令。
+将 `CMakeUserPresets.json.example` 复制为仓库根目录下的 `CMakeUserPresets.json`，再按需修改。示例中的 `linux-arm64-local` 继承 `linux-arm64`，将中间文件放在 Linux 文件系统，适合 WSL。
 
-```bash
-sudo apt-get install cmake ninja-build g++
-bash build-linux-x86_64.sh
+```sh
+cp CMakeUserPresets.json.example CMakeUserPresets.json
+cmake --preset linux-arm64-local
+cmake --build --preset linux-arm64-local
 ```
 
-产物为 `build/linux-x86_64/libocr.so`。
-
-## Linux arm64
-
-在 arm64 Ubuntu 主机上使用 GCC 原生编译。
-
-```bash
-sudo apt-get install cmake ninja-build g++
-bash build-linux-arm64.sh
-```
-
-在 x86-64 Ubuntu 主机上，安装 AArch64 GCC 交叉工具链后运行同一个脚本。
-
-```bash
-sudo apt-get install cmake ninja-build g++-aarch64-linux-gnu
-bash build-linux-arm64.sh
-```
-
-产物为 `build/linux-arm64/libocr.so`。
-
-## Linux 构建目录和运行时依赖
-
-Linux 脚本按目标架构保存中间文件，可用 `JOBS` 设置并行任务数。在 WSL 中，可以通过 `OCR_BUILD_ROOT` 把中间文件放在 Linux 文件系统上。最终产物仍写入仓库的 `build/` 目录。
-
-```bash
-OCR_BUILD_ROOT="$HOME/ocr-build" JOBS=6 bash build-linux-arm64.sh
-```
+在本机 preset 的 `cacheVariables` 中可用 `OCR_DEPS_DIR` 指定压缩包目录，也可以通过 `ncnn_DIR` 和 `OpenCV_DIR` 指定与目标工具链匹配的现有 CMake 包目录。用 `CMAKE_BUILD_PARALLEL_LEVEL` 环境变量可限制包括依赖在内的并行编译数。
 
 运行 Linux 产物时，目标系统需要提供与构建工具链兼容的 glibc、`libstdc++` 和 OpenMP 运行库 `libgomp`。
 
 ## 接口测试
 
-构建动态库后，在对应的原生平台执行以下命令。Linux 请将目录替换成实际的 `linux-x86_64/ocr` 或 `linux-arm64/ocr` 构建目录。测试用临时生成的小模型检查 UTF-8 路径、批次顺序、行步长、错误处理和 CTC 解码。
+构建 preset 默认编译测试。在对应的原生平台上运行 CTest，替换为实际 preset 的构建目录。测试用临时生成的小模型检查 UTF-8 路径、批次顺序、行步长、错误处理和 CTC 解码。
 
-```bash
-cmake --build build/windows-x86_64/ocr --target ctc_decode_test ocr_api_test
-ctest --test-dir build/windows-x86_64/ocr --output-on-failure
+```sh
+ctest --test-dir build/windows-x86_64/cmake/ocr --output-on-failure
 ```
